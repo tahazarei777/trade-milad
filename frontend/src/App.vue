@@ -8,6 +8,7 @@
       </div>
       <RightSidebar />
     </div>
+    <PluginNotificationHost />
   </div>
 </template>
 
@@ -16,8 +17,8 @@ import { ref } from 'vue'
 import TopNavbar from './components/TopNavbar.vue'
 import LeftToolbar from './components/LeftToolbar.vue'
 import ChartView from './views/ChartView.vue'
-// import BottomPanel from './components/BottomPanel.vue'
 import RightSidebar from './components/RightSidebar.vue'
+import PluginNotificationHost from './components/PluginNotificationHost.vue'
 
 const chartRef = ref<InstanceType<typeof ChartView> | null>(null)
 </script>
