@@ -296,7 +296,7 @@ async def test_pagination_advances_after_invalid_last_candle():
                     "data": [
                         make_row(base_timestamp),
                         # Invalid: low is greater than open.
-                        make_row(base_timestamp + 60, "100.01"),
+                        make_row(base_timestamp + 60, "0"),
                     ],
                 },
             )
@@ -406,7 +406,7 @@ async def test_invalid_only_page_advances_cursor():
             timestamp,
             "100",
             "110",
-            "100.01",
+            "0",
             "105",
             "1",
         ]

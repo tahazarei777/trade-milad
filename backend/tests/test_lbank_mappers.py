@@ -193,7 +193,7 @@ def test_rest_response_skips_invalid_candle(caplog):
                 1795721760,
                 "100",
                 "110",
-                "100.01",
+                "0",
                 "105",
                 "2",
             ],
@@ -221,3 +221,23 @@ def test_rest_response_skips_invalid_candle(caplog):
     assert candles[1].close == Decimal("112")
 
     assert "Skipping invalid LBank candle" in caplog.text
+
+def test_rest_response_repairs_minor_ohlc_inconsistency():
+    response = {
+        "result": "true",
+        "data": [
+            [1795721700, "100", "110", "100.01", "105", "2"],
+        ],
+    }
+
+    candles = rest_response_to_candles(
+        response=response,
+        symbol="BTC/USDT",
+        timeframe=Timeframe.ONE_MINUTE,
+    )
+
+    assert len(candles) == 1
+    assert candles[0].open == Decimal("100")
+    assert candles[0].high == Decimal("110")
+    assert candles[0].low == Decimal("100")
+    assert candles[0].close == Decimal("105")
