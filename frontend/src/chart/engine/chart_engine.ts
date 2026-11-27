@@ -20,6 +20,8 @@ import {
 const PRICE_AXIS_W = 68
 const TIME_AXIS_H = 28
 const CANDLE_ANIMATION_MS = 180
+const HISTORY_PREFETCH_BARS = 40
+const FOLLOW_LATEST_OFFSET = 12
 
 interface CandleAnimation {
   from: Candle
@@ -28,7 +30,24 @@ interface CandleAnimation {
   duration: number
 }
 
-function lerp(from: number, to: number, progress: number): number {
+export interface ChartViewportState {
+  startIndex: number
+  endIndex: number
+  firstVisibleTime: number | null
+  oldestLoadedTime: number | null
+  nearHistoryStart: boolean
+  isAtLatest: boolean
+}
+
+type ViewportChangeHandler = (
+  state: ChartViewportState,
+) => void
+
+function lerp(
+  from: number,
+  to: number,
+  progress: number,
+): number {
   return from + (to - from) * progress
 }
 
@@ -36,7 +55,10 @@ function easeOutCubic(value: number): number {
   return 1 - Math.pow(1 - value, 3)
 }
 
-function sameCandleValues(a: Candle, b: Candle): boolean {
+function sameCandleValues(
+  a: Candle,
+  b: Candle,
+): boolean {
   return (
     a.time === b.time &&
     a.open === b.open &&
@@ -73,6 +95,11 @@ export class ChartEngine {
 
   private rafId: number | null = null
 
+  private viewportChangeHandler:
+    ViewportChangeHandler | null = null
+
+  private lastViewportSignature = ''
+
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
 
@@ -87,23 +114,34 @@ export class ChartEngine {
   }
 
   /**
+   * Register a callback for visible-range changes.
+   */
+  setViewportChangeHandler(
+    handler: ViewportChangeHandler | null,
+  ): void {
+    this.viewportChangeHandler = handler
+    this.lastViewportSignature = ''
+    this.scheduleRender()
+  }
+
+  /**
    * Receive new market candles.
    *
-   * The latest candle is animated between its previous
-   * displayed values and its new actual values.
+   * Incoming candles must be sorted by ascending timestamp.
    */
   setCandles(incoming: Candle[]): void {
-    const next = [...incoming].sort(
-      (a, b) => a.time - b.time,
-    )
+    // The Market Store guarantees sorted and deduplicated candles.
+    // Avoid sorting the entire history on every live tick.
+    const next = [...incoming]
 
     const now = performance.now()
 
-    // Advance the current animation before retargeting it.
     this.advanceCandleAnimation(now)
 
     const previousTarget =
-      this.targetCandles[this.targetCandles.length - 1]
+      this.targetCandles[
+        this.targetCandles.length - 1
+      ]
 
     const nextTarget = next[next.length - 1]
 
@@ -111,6 +149,7 @@ export class ChartEngine {
       this.targetCandles = []
       this.candles = []
       this.candleAnimation = null
+      this.lastViewportSignature = ''
       this.scheduleRender()
       return
     }
@@ -120,9 +159,31 @@ export class ChartEngine {
       this.targetCandles = next
       this.candles = next
       this.candleAnimation = null
+      this.lastViewportSignature = ''
 
       this.scheduleRender()
       return
+    }
+
+    /*
+     * Preserve the visible historical position when new candles
+     * are appended while the user is inspecting older data.
+     *
+     * When following the latest candle, keep the normal right offset.
+     */
+    if (nextTarget.time > previousTarget.time) {
+      const appendedCount = next.reduce(
+        (count, candle) =>
+          count + (candle.time > previousTarget.time ? 1 : 0),
+        0,
+      )
+
+      if (
+        appendedCount > 0 &&
+        !this.isFollowingLatest()
+      ) {
+        this.viewport.rightOffset -= appendedCount
+      }
     }
 
     const previousDisplayed = this.candles.find(
@@ -135,6 +196,7 @@ export class ChartEngine {
     const lastIndex = this.candles.length - 1
 
     // Same timestamp: update the existing candle smoothly.
+    // This also handles older history being prepended.
     if (nextTarget.time === previousTarget.time) {
       this.candles[lastIndex] = previousDisplayed
 
@@ -148,7 +210,7 @@ export class ChartEngine {
       return
     }
 
-    // New timestamp: animate a new candle growing from its open.
+    // New timestamp: animate the new candle from its open.
     const previousCandleStillExists = next.some(
       candle => candle.time === previousTarget.time,
     )
@@ -178,9 +240,9 @@ export class ChartEngine {
       return
     }
 
-    // Symbol change, history replacement or an unexpected
-    // timestamp sequence: reset visual interpolation.
+    // Symbol change, timeframe change or history replacement.
     this.candleAnimation = null
+    this.lastViewportSignature = ''
     this.scheduleRender()
   }
 
@@ -248,7 +310,6 @@ export class ChartEngine {
       progress,
     )
 
-    // Preserve valid OHLC relationships during interpolation.
     const high = Math.max(
       lerp(from.high, to.high, progress),
       open,
@@ -273,9 +334,10 @@ export class ChartEngine {
       low,
       close,
       volume,
-      is_closed: rawProgress >= 1
-        ? to.is_closed
-        : false,
+      is_closed:
+        rawProgress >= 1
+          ? to.is_closed
+          : false,
     }
 
     if (rawProgress >= 1) {
@@ -287,7 +349,16 @@ export class ChartEngine {
     return true
   }
 
-  setSymbol(symbol: string, timeframe: string): void {
+  private isFollowingLatest(): boolean {
+    return (
+      this.viewport.rightOffset <= FOLLOW_LATEST_OFFSET
+    )
+  }
+
+  setSymbol(
+    symbol: string,
+    timeframe: string,
+  ): void {
     const changed =
       this.symbol !== symbol ||
       this.timeframe !== timeframe
@@ -300,6 +371,7 @@ export class ChartEngine {
       this.targetCandles = []
       this.candleAnimation = null
       this.viewport.reset()
+      this.lastViewportSignature = ''
     }
 
     this.scheduleRender()
@@ -312,8 +384,8 @@ export class ChartEngine {
     return {
       chartX: 0,
       chartY: 0,
-      chartW: w - PRICE_AXIS_W,
-      chartH: h - TIME_AXIS_H,
+      chartW: Math.max(0, w - PRICE_AXIS_W),
+      chartH: Math.max(0, h - TIME_AXIS_H),
       priceAxisX: w - PRICE_AXIS_W,
       priceAxisW: PRICE_AXIS_W,
       timeAxisY: h - TIME_AXIS_H,
@@ -344,11 +416,13 @@ export class ChartEngine {
 
   resetView(): void {
     this.viewport.reset()
+    this.lastViewportSignature = ''
     this.scheduleRender()
   }
 
   scrollToLatest(): void {
     this.viewport.scrollToLatest()
+    this.lastViewportSignature = ''
     this.scheduleRender()
   }
 
@@ -437,32 +511,100 @@ export class ChartEngine {
     }
 
     this.candleAnimation = null
+    this.viewportChangeHandler = null
+  }
+
+  // --------------------------------------------------------------------------
+  // Viewport notifications
+  // --------------------------------------------------------------------------
+
+  private notifyViewportChange(
+    coords: CoordinateSystem,
+  ): void {
+    if (!this.viewportChangeHandler) return
+    if (this.candles.length === 0) return
+
+    const startIndex = coords.startIndex
+    const endIndex = coords.endIndex
+
+    const firstIndex = Math.max(
+      0,
+      Math.min(
+        this.candles.length - 1,
+        Math.floor(startIndex),
+      ),
+    )
+
+    const firstVisibleTime =
+      this.candles[firstIndex]?.time ?? null
+
+    const oldestLoadedTime =
+      this.candles[0]?.time ?? null
+
+    const nearHistoryStart =
+      startIndex <= HISTORY_PREFETCH_BARS
+
+    const isAtLatest = this.isFollowingLatest()
+
+    const state: ChartViewportState = {
+      startIndex,
+      endIndex,
+      firstVisibleTime,
+      oldestLoadedTime,
+      nearHistoryStart,
+      isAtLatest,
+    }
+
+    // Avoid notifying repeatedly during candle animation
+    // when the visible range has not actually changed.
+    const signature = [
+      startIndex.toFixed(1),
+      endIndex.toFixed(1),
+      firstVisibleTime ?? '',
+      oldestLoadedTime ?? '',
+      nearHistoryStart ? '1' : '0',
+      isAtLatest ? '1' : '0',
+      this.candles.length,
+    ].join(':')
+
+    if (signature === this.lastViewportSignature) {
+      return
+    }
+
+    this.lastViewportSignature = signature
+
+    this.viewportChangeHandler(state)
   }
 
   // --------------------------------------------------------------------------
   // Price calculations
   // --------------------------------------------------------------------------
 
-  private currentPriceRange(layout: Layout): PriceRange {
+  private currentPriceRange(
+    layout: Layout,
+  ): PriceRange {
     if (this.viewport.priceRange) {
       return this.viewport.priceRange
     }
 
-    // Autoscale is based on displayed/interpolated candles.
-    // This prevents price-axis jumps during live updates.
     return this.autoPriceRange(layout)
   }
 
-  private autoPriceRange(layout: Layout): PriceRange {
+  private autoPriceRange(
+    layout: Layout,
+  ): PriceRange {
     if (this.candles.length === 0) {
       return { min: 0, max: 1 }
     }
 
     const count = this.candles.length
-    const endIndex = count - 1 + this.viewport.rightOffset
+
+    const endIndex =
+      count - 1 + this.viewport.rightOffset
 
     const startIndex =
-      endIndex - layout.chartW / this.viewport.barSpacing
+      endIndex -
+      layout.chartW / this.viewport.barSpacing
 
     const start = Math.max(
       0,
@@ -480,13 +622,8 @@ export class ChartEngine {
     for (let i = start; i <= end; i++) {
       const candle = this.candles[i]
 
-      if (candle.low < min) {
-        min = candle.low
-      }
-
-      if (candle.high > max) {
-        max = candle.high
-      }
+      if (candle.low < min) min = candle.low
+      if (candle.high > max) max = candle.high
     }
 
     if (
@@ -509,10 +646,12 @@ export class ChartEngine {
   ): CoordinateSystem {
     const count = this.candles.length
 
-    const endIndex = count - 1 + this.viewport.rightOffset
+    const endIndex =
+      count - 1 + this.viewport.rightOffset
 
     const startIndex =
-      endIndex - layout.chartW / this.viewport.barSpacing
+      endIndex -
+      layout.chartW / this.viewport.barSpacing
 
     const range = this.currentPriceRange(layout)
 
@@ -540,7 +679,6 @@ export class ChartEngine {
 
       this.render()
 
-      // Continue only while interpolation is active.
       if (isAnimating) {
         this.scheduleRender()
       }
@@ -586,7 +724,6 @@ export class ChartEngine {
 
     const coords = this.buildCoordinateSystem(layout)
 
-    // Time ticks
     const timeTicks: TimeTick[] = []
 
     const targetTicks = Math.max(
@@ -676,6 +813,9 @@ export class ChartEngine {
       this.candles,
       this.crosshair,
     )
+
+    // Notify the application after every actual viewport change.
+    this.notifyViewportChange(coords)
   }
 }
 

@@ -6,12 +6,16 @@ import type { Candle } from '../types'
 
 import {
   fetchCandles,
+  fetchOlderCandles,
 } from '../services/market_service'
 
 import {
   MarketWebSocketClient,
   type MarketConnectionStatus,
 } from '../services/market_websocket'
+
+
+const MAX_HISTORY_PAGE_SIZE = 2000
 
 
 function extractError(error: unknown): string {
@@ -40,11 +44,13 @@ function normalizeCandles(
   for (const candle of input) {
     if (
       !Number.isFinite(candle.time) ||
+      candle.time <= 0 ||
       !Number.isFinite(candle.open) ||
       !Number.isFinite(candle.high) ||
       !Number.isFinite(candle.low) ||
       !Number.isFinite(candle.close) ||
-      !Number.isFinite(candle.volume)
+      !Number.isFinite(candle.volume) ||
+      candle.volume < 0
     ) {
       continue
     }
@@ -58,6 +64,11 @@ function normalizeCandles(
 }
 
 
+/**
+ * Merge two sorted candle collections.
+ *
+ * Current candles have priority over historical duplicates.
+ */
 function mergeCandles(
   historical: Candle[],
   current: Candle[],
@@ -68,7 +79,6 @@ function mergeCandles(
     merged.set(candle.time, candle)
   }
 
-  // Current in-memory candles take precedence.
   for (const candle of current) {
     merged.set(candle.time, candle)
   }
@@ -85,6 +95,9 @@ export const useMarketStore = defineStore(
     const exchange = ref('lbank')
     const symbol = ref('BTC/USDT')
     const timeframe = ref('1m')
+
+    // Initial history page size.
+    // This is not a maximum limit for the in-memory history.
     const limit = ref(1000)
 
     const candles = ref<Candle[]>([])
@@ -92,11 +105,13 @@ export const useMarketStore = defineStore(
     const loading = ref(false)
     const syncing = ref(false)
 
+    const historyLoading = ref(false)
+    const historyExhausted = ref(false)
+    const historyError = ref<string | null>(null)
+
     const error = ref<string | null>(null)
 
-    const source = ref<'db' | 'lbank' | null>(
-      null,
-    )
+    const source = ref<'db' | 'lbank' | null>(null)
 
     const connectionStatus =
       ref<MarketConnectionStatus>('disconnected')
@@ -107,8 +122,23 @@ export const useMarketStore = defineStore(
       () => connectionStatus.value === 'connected',
     )
 
+    const oldestLoadedTime = computed(
+      () => candles.value[0]?.time ?? null,
+    )
+
+    const newestLoadedTime = computed(
+      () =>
+        candles.value[candles.value.length - 1]?.time ??
+        null,
+    )
+
+    const hasMoreHistory = computed(
+      () => !historyExhausted.value,
+    )
+
     let websocketClient: MarketWebSocketClient | null = null
 
+    // Invalidates requests from an old symbol/timeframe.
     let loadRequestId = 0
 
     function getParams() {
@@ -121,30 +151,76 @@ export const useMarketStore = defineStore(
     }
 
     function upsertCandle(candle: Candle): void {
-      const byTime = new Map<number, Candle>()
+      const current = candles.value
+      const lastIndex = current.length - 1
+      const last = current[lastIndex]
 
-      for (const item of candles.value) {
-        byTime.set(item.time, item)
+      if (!last) {
+        candles.value = [candle]
+        source.value = 'lbank'
+        return
       }
 
-      // Same timestamp = update existing candle.
-      // New timestamp = insert new candle.
-      byTime.set(candle.time, candle)
+      // Most common case: update the current candle.
+      if (candle.time === last.time) {
+        candles.value = [
+          ...current.slice(0, lastIndex),
+          candle,
+        ]
 
-      candles.value = Array.from(
-        byTime.values(),
-      )
-        .sort((a, b) => a.time - b.time)
-        .slice(-limit.value)
+        source.value = 'lbank'
+        return
+      }
 
+      // Normal live case: append a new candle.
+      if (candle.time > last.time) {
+        candles.value = [
+          ...current,
+          candle,
+        ]
+
+        source.value = 'lbank'
+        return
+      }
+
+      // Out-of-order message: binary search and upsert.
+      let low = 0
+      let high = current.length - 1
+
+      while (low <= high) {
+        const middle = Math.floor(
+          (low + high) / 2,
+        )
+
+        const middleTime = current[middle].time
+
+        if (middleTime === candle.time) {
+          const updated = [...current]
+          updated[middle] = candle
+          candles.value = updated
+          source.value = 'lbank'
+          return
+        }
+
+        if (middleTime < candle.time) {
+          low = middle + 1
+        } else {
+          high = middle - 1
+        }
+      }
+
+      const updated = [...current]
+
+      updated.splice(low, 0, candle)
+
+      candles.value = updated
       source.value = 'lbank'
     }
+
 
     async function load(): Promise<void> {
       const wasLive = websocketClient !== null
 
-      // Stop the previous symbol/timeframe stream
-      // before loading a new history.
       if (wasLive) {
         stopLive()
       }
@@ -153,8 +229,12 @@ export const useMarketStore = defineStore(
 
       loading.value = true
       error.value = null
-      source.value = null
+      historyError.value = null
 
+      historyLoading.value = false
+      historyExhausted.value = false
+
+      source.value = null
       candles.value = []
 
       try {
@@ -166,7 +246,7 @@ export const useMarketStore = defineStore(
 
         candles.value = normalizeCandles(
           result.candles,
-        ).slice(-limit.value)
+        )
 
         source.value = 'lbank'
       } catch (e) {
@@ -178,7 +258,7 @@ export const useMarketStore = defineStore(
         if (requestId === loadRequestId) {
           loading.value = false
 
-          // Reconnect after changing timeframe.
+          // Reconnect after changing symbol/timeframe.
           if (wasLive) {
             startLive()
           }
@@ -186,25 +266,147 @@ export const useMarketStore = defineStore(
       }
     }
 
+
+    /**
+     * Load an older historical page.
+     *
+     * Called by ChartEngine when the visible range
+     * approaches the oldest loaded candle.
+     */
+    async function loadOlder(): Promise<void> {
+      if (loading.value) return
+      if (historyLoading.value) return
+      if (historyExhausted.value) return
+      if (candles.value.length === 0) return
+
+      const before = candles.value[0].time
+
+      if (!Number.isFinite(before) || before <= 0) {
+        historyExhausted.value = true
+        return
+      }
+
+      const requestId = loadRequestId
+      const pageSize = Math.min(
+        Math.max(1, limit.value),
+        MAX_HISTORY_PAGE_SIZE,
+      )
+
+      historyLoading.value = true
+      historyError.value = null
+
+      try {
+        const result = await fetchOlderCandles({
+          exchange: exchange.value,
+          symbol: symbol.value,
+          timeframe: timeframe.value,
+          before,
+          limit: pageSize,
+        })
+
+        // Ignore responses belonging to an old dataset.
+        if (requestId !== loadRequestId) return
+
+        // Strictly older candles only.
+        const older = normalizeCandles(
+          result.candles,
+        ).filter(
+          candle => candle.time < before,
+        )
+
+        if (older.length === 0) {
+          historyExhausted.value = true
+          return
+        }
+
+        // Read the current array after the request completes.
+        // It may contain newer WebSocket updates received
+        // while the historical request was in progress.
+        const current = candles.value
+
+        const existingTimes = new Set(
+          current.map(candle => candle.time),
+        )
+
+        const newCandles = older.filter(
+          candle => !existingTimes.has(candle.time),
+        )
+
+        if (newCandles.length === 0) {
+          historyExhausted.value = true
+          return
+        }
+
+        // Prepend historical candles without deleting
+        // already loaded candles or live updates.
+        candles.value = mergeCandles(
+          newCandles,
+          current,
+        )
+
+        source.value = 'lbank'
+
+        // A short page indicates that the available
+        // historical range may have been exhausted.
+        if (older.length < pageSize) {
+          historyExhausted.value = true
+        }
+
+        const newOldest = candles.value[0]?.time
+
+        if (
+          newOldest === undefined ||
+          newOldest >= before
+        ) {
+          historyExhausted.value = true
+        }
+
+      } catch (e) {
+        if (requestId !== loadRequestId) return
+
+        historyError.value = extractError(e)
+
+      } finally {
+        if (requestId === loadRequestId) {
+          historyLoading.value = false
+        }
+      }
+    }
+
+
+    /**
+     * Refresh the latest REST window after reconnect.
+     * Keep all previously loaded historical candles.
+     */
     async function refreshHistory(): Promise<void> {
+      const requestId = loadRequestId
+
       try {
         const result = await fetchCandles(
           getParams(),
         )
 
-        // Keep the live WebSocket updates as the
-        // authoritative values for matching timestamps.
+        if (requestId !== loadRequestId) return
+
         candles.value = mergeCandles(
           result.candles,
           candles.value,
-        ).slice(-limit.value)
+        )
 
         source.value = 'lbank'
+
       } catch (e) {
+        if (requestId !== loadRequestId) return
+
         connectionError.value = extractError(e)
       }
     }
 
+
+    /**
+     * Manual refresh.
+     * This does not write candles to PostgreSQL.
+     */
     async function sync(): Promise<void> {
       syncing.value = true
       error.value = null
@@ -217,20 +419,22 @@ export const useMarketStore = defineStore(
         candles.value = mergeCandles(
           result.candles,
           candles.value,
-        ).slice(-limit.value)
+        )
 
         source.value = 'lbank'
+
       } catch (e) {
         error.value = extractError(e)
+
       } finally {
         syncing.value = false
       }
     }
 
+
     function startLive(
       _intervalMs?: number,
     ): void {
-      // Do not create duplicate connections.
       if (websocketClient !== null) return
 
       connectionError.value = null
@@ -269,7 +473,6 @@ export const useMarketStore = defineStore(
               reconnectPending = false
 
               if (wasReconnect) {
-                // Fill possible gaps after reconnect.
                 void refreshHistory()
               }
             }
@@ -290,10 +493,10 @@ export const useMarketStore = defineStore(
       )
     }
 
+
     function stopLive(): void {
       const client = websocketClient
 
-      // Clear the reference before closing the socket.
       websocketClient = null
 
       client?.stop()
@@ -302,6 +505,7 @@ export const useMarketStore = defineStore(
       connectionError.value = null
     }
 
+
     return {
       exchange,
       symbol,
@@ -309,17 +513,27 @@ export const useMarketStore = defineStore(
       limit,
 
       candles,
+
       loading,
       syncing,
       error,
       source,
+
+      historyLoading,
+      historyExhausted,
+      historyError,
+      hasMoreHistory,
+      oldestLoadedTime,
+      newestLoadedTime,
 
       live,
       connectionStatus,
       connectionError,
 
       load,
+      loadOlder,
       sync,
+      refreshHistory,
       startLive,
       stopLive,
     }
