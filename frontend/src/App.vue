@@ -1,21 +1,45 @@
 <template>
-  <div class="app-root">
-    <ChartView />
+  <div class="tv-layout">
+    <TopNavbar @reset="chartRef?.resetChart()" @latest="chartRef?.goToLatest()" />
+    <div class="tv-main">
+      <LeftToolbar />
+      <div class="tv-center">
+        <ChartView ref="chartRef" />
+      </div>
+      <RightSidebar />
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import ChartView from './views/ChartView.vue';
+import { ref } from 'vue'
+import TopNavbar from './components/TopNavbar.vue'
+import LeftToolbar from './components/LeftToolbar.vue'
+import ChartView from './views/ChartView.vue'
+// import BottomPanel from './components/BottomPanel.vue'
+import RightSidebar from './components/RightSidebar.vue'
+
+const chartRef = ref<InstanceType<typeof ChartView> | null>(null)
 </script>
 
 <style>
-html, body, #app {
-  margin: 0;
-  padding: 0;
-  height: 100%;
-}
-.app-root {
+.tv-layout {
+  display: flex;
+  flex-direction: column;
   height: 100vh;
-  background: #131722;
+  width: 100vw;
+}
+
+.tv-main {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+.tv-center {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  overflow: hidden;
 }
 </style>

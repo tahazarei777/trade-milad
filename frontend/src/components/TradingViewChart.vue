@@ -1,17 +1,21 @@
 <template>
-  <div
-      ref="chartEl"
-      class="tv-chart-container"
-  ></div>
+  <div ref="chartEl" class="tv-chart-container">
+    <button class="free-pan-toggle" :class="{ on: freePan }" @click="toggleFreePan"
+            :title="freePan ? 'حالت آزاد روشن (درگ = X و Y)' : 'حالت خودکار'">
+      {{ freePan ? '🔓 آزاد' : '🔒 خودکار' }}
+    </button>
+  </div>
 </template>
 
 <script setup lang="ts">
 import {onBeforeUnmount, onMounted, ref, watch,} from 'vue'
+import {useChartContextStore} from '../stores/chart_context_store'
 
 import type {CandlestickData, IChartApi, ISeriesApi, UTCTimestamp,} from 'lightweight-charts'
 import {CandlestickSeries, ColorType, createChart, CrosshairMode,} from 'lightweight-charts'
 
 import type {Candle} from '../types'
+import {attachPriceScaleControl} from "../chart/interactions/priceScaleControl.ts";
 
 interface Props {
   candles: Candle[]
@@ -20,7 +24,7 @@ interface Props {
 }
 
 const props = defineProps<Props>()
-
+const chartCtx = useChartContextStore()
 const emit = defineEmits<{
   (event: 'near-history-start'): void
 }>()
@@ -29,7 +33,8 @@ const chartEl = ref<HTMLElement | null>(null)
 
 const INITIAL_VISIBLE_CANDLES = 180
 const HISTORY_LOAD_THRESHOLD = 20
-
+const freePan = ref(false)
+let detachPriceControl: (() => void) | null = null
 type ChartCandle = CandlestickData<UTCTimestamp>
 
 let chart: IChartApi | null = null
@@ -38,7 +43,10 @@ let series: ISeriesApi<'Candlestick'> | null = null
 
 let resizeObserver: ResizeObserver | null = null
 
-let renderedCandles: Candle[] = []
+let renderedSource: Candle[] | null = null
+let renderedLength = 0
+let renderedFirstTime: number | null = null
+let renderedLast: Candle | null = null
 
 function toChartCandle(candle: Candle): ChartCandle {
   // Lightweight Charts timestamp must be in seconds.
@@ -61,9 +69,6 @@ function toChartData(candles: Candle[]): ChartCandle[] {
   return candles.map(toChartCandle)
 }
 
-function copyCandles(candles: Candle[]): Candle[] {
-  return candles.map(candle => ({...candle}))
-}
 
 function isSameCandle(
     first: Candle,
@@ -96,116 +101,95 @@ function setInitialVisibleRange(dataLength: number): void {
   })
 }
 
+
 function renderCandles(nextCandles: Candle[]): void {
   if (!chart || !series) {
     return
   }
 
-  const previousCandles = renderedCandles
-
-  // Clear the chart when switching to a new symbol or timeframe.
   if (nextCandles.length === 0) {
     series.setData([])
-    renderedCandles = []
+
+    renderedSource = nextCandles
+    renderedLength = 0
+    renderedFirstTime = null
+    renderedLast = null
+
     return
   }
 
-  // Initial data.
-  if (previousCandles.length === 0) {
-    series.setData(toChartData(nextCandles))
-
-    // Enable manual vertical price-scale control.
-    series.priceScale().applyOptions({
-      autoScale: false,
-      scaleMargins: {
-        top: 0.1,
-        bottom: 0.1,
-      },
-    })
-
-    setInitialVisibleRange(nextCandles.length)
-
-    renderedCandles = copyCandles(nextCandles)
-    return
-  }
-
-  // Same number of candles: usually the current live candle changed.
-  if (nextCandles.length === previousCandles.length) {
-    const lastIndex = nextCandles.length - 1
-
-    const everythingBeforeLastIsSame =
-        previousCandles
-            .slice(0, lastIndex)
-            .every((candle, index) =>
-                isSameCandle(candle, nextCandles[index]),
-            )
-
-    if (everythingBeforeLastIsSame) {
-      const previousLast = previousCandles[lastIndex]
-      const nextLast = nextCandles[lastIndex]
-
-      if (!isSameCandle(previousLast, nextLast)) {
-        series.update(toChartCandle(nextLast))
+  if (renderedSource === nextCandles) {
+    if (nextCandles.length > renderedLength) {
+      for (
+          let index = renderedLength;
+          index < nextCandles.length;
+          index++
+      ) {
+        series.update(
+            toChartCandle(nextCandles[index]),
+        )
       }
+    } else if (
+        nextCandles.length === renderedLength
+    ) {
+      const last = nextCandles[nextCandles.length - 1]
 
-      renderedCandles = copyCandles(nextCandles)
-      return
-    }
-  }
-
-  // New live candles appended to the end of the dataset.
-  const isAppendOnly =
-      nextCandles.length > previousCandles.length &&
-      previousCandles.every(
-          (candle, index) =>
-              isSameCandle(candle, nextCandles[index]),
-      )
-
-  if (isAppendOnly) {
-    const newCandles = nextCandles.slice(
-        previousCandles.length,
-    )
-
-    for (const candle of newCandles) {
-      series.update(toChartCandle(candle))
+      if (
+          !renderedLast ||
+          !isSameCandle(renderedLast, last)
+      ) {
+        series.update(toChartCandle(last))
+      }
+    } else {
+      // Dataset was shortened.
+      series.setData(toChartData(nextCandles))
     }
 
-    renderedCandles = copyCandles(nextCandles)
+    renderedLength = nextCandles.length
+    renderedFirstTime = nextCandles[0].time
+    renderedLast = {
+      ...nextCandles[nextCandles.length - 1],
+    }
+
     return
   }
 
-  // Detect historical candles prepended to the beginning.
-  const previousFirstIndex = nextCandles.findIndex(
-      candle => candle.time === previousCandles[0].time,
-  )
+  const previousFirstTime = renderedFirstTime
 
-  const isHistoryPrepended =
-      previousFirstIndex > 0 &&
-      previousCandles.every(
-          (candle, index) =>
-              nextCandles[previousFirstIndex + index]?.time ===
-              candle.time,
-      )
-
-  // setData replaces the dataset, so save the visible range first.
   const visibleRange =
       chart.timeScale().getVisibleLogicalRange()
+
+  const previousFirstIndex =
+      previousFirstTime === null
+          ? -1
+          : nextCandles.findIndex(
+              candle => candle.time === previousFirstTime,
+          )
+
+  const isHistoryPrepended =
+      previousFirstIndex > 0
 
   series.setData(toChartData(nextCandles))
 
   if (visibleRange && isHistoryPrepended) {
-    // Shift the old visible range to keep the same candles on screen.
     chart.timeScale().setVisibleLogicalRange({
       from: visibleRange.from + previousFirstIndex,
       to: visibleRange.to + previousFirstIndex,
     })
   } else if (visibleRange) {
-    chart.timeScale().setVisibleLogicalRange(visibleRange)
+    chart.timeScale().setVisibleLogicalRange(
+        visibleRange,
+    )
   } else {
     setInitialVisibleRange(nextCandles.length)
   }
 
-  renderedCandles = copyCandles(nextCandles)
+  renderedSource = nextCandles
+  renderedLength = nextCandles.length
+  renderedFirstTime = nextCandles[0].time
+  renderedLast = {
+    ...nextCandles[nextCandles.length - 1],
+  }
 }
 
 function onVisibleRangeChanged(
@@ -266,6 +250,8 @@ function initializeChart(): void {
 
     rightPriceScale: {
       borderColor: '#2a2e39',
+      autoScale: true,
+      scaleMargins: {top: 0.1, bottom: 0.1},
     },
 
     timeScale: {
@@ -276,12 +262,7 @@ function initializeChart(): void {
       barSpacing: 7,
     },
 
-    handleScroll: {
-      mouseWheel: true,
-      pressedMouseMove: true,
-      horzTouchDrag: true,
-      vertTouchDrag: false,
-    },
+    handleScroll: {mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true},
     handleScale: {
       mouseWheel: true,
       pinch: true,
@@ -311,7 +292,7 @@ function initializeChart(): void {
   chart.timeScale().subscribeVisibleLogicalRangeChange(
       onVisibleRangeChanged,
   )
-
+  chartCtx.set(chart, series, chartEl.value)
   resizeObserver = new ResizeObserver(() => {
     resizeChart()
   })
@@ -319,6 +300,9 @@ function initializeChart(): void {
   resizeObserver.observe(chartEl.value)
 
   renderCandles(props.candles)
+  detachPriceControl = attachPriceScaleControl(chart, series, chartEl.value, {
+    isFreePan: () => freePan.value,
+  })
 }
 
 function resetView(): void {
@@ -333,10 +317,13 @@ function scrollToLatest(): void {
   chart?.timeScale().scrollToRealTime()
 }
 
-defineExpose({
-  resetView,
-  scrollToLatest,
-})
+function toggleFreePan(): void {
+  freePan.value = !freePan.value
+  chart?.priceScale('right').setAutoScale(!freePan.value)
+}
+
+defineExpose({resetView, scrollToLatest, toggleFreePan})
+
 
 watch(
     () => props.candles,
@@ -353,6 +340,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  chartCtx.clear()
+  detachPriceControl?.()
   if (chart) {
     chart.timeScale().unsubscribeVisibleLogicalRangeChange(
         onVisibleRangeChanged,
@@ -365,7 +354,10 @@ onBeforeUnmount(() => {
   resizeObserver = null
   chart = null
   series = null
-  renderedCandles = []
+  renderedSource = null
+  renderedLength = 0
+  renderedFirstTime = null
+  renderedLast = null
 })
 </script>
 
@@ -378,5 +370,24 @@ onBeforeUnmount(() => {
   min-height: 0;
 
   overflow: hidden;
+}
+
+.free-pan-toggle {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 5;
+  background: var(--tv-bg-secondary);
+  border: 1px solid var(--tv-border-color);
+  color: var(--tv-text-secondary);
+  padding: 5px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.free-pan-toggle.on {
+  color: var(--tv-accent);
+  border-color: var(--tv-accent);
 }
 </style>

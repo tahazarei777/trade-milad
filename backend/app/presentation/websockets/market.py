@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 import asyncio
@@ -10,16 +11,10 @@ from fastapi import (
 )
 from fastapi.encoders import jsonable_encoder
 
-from app.application.use_cases.market.stream_candles import (
-    StreamCandles,
-)
 from app.domain.value_objects.timeframe import Timeframe
 from app.infrastructure.exchanges.lbank.mappers import (
     get_websocket_timeframe,
     normalize_symbol,
-)
-from app.infrastructure.exchanges.lbank.websocket_adapter import (
-    LBankWebSocketAdapter,
 )
 from app.presentation.schemas.candle import CandleRead
 
@@ -32,24 +27,17 @@ router = APIRouter(tags=["market-websocket"])
 async def _wait_for_disconnect(
     websocket: WebSocket,
 ) -> None:
-    """
-    Wait until the frontend disconnects.
-    """
-
     while True:
         message = await websocket.receive()
 
         if message["type"] == "websocket.disconnect":
             return
 
-        # Ignore optional frontend control messages for now.
-
 
 @router.websocket("/ws/market")
 async def market_websocket(
     websocket: WebSocket,
 ) -> None:
-
     await websocket.accept()
 
     exchange = websocket.query_params.get(
@@ -72,7 +60,6 @@ async def market_websocket(
             "type": "error",
             "message": "Unsupported exchange",
         })
-
         await websocket.close(code=1008)
         return
 
@@ -80,7 +67,6 @@ async def market_websocket(
         symbol = normalize_symbol(raw_symbol)
         timeframe = Timeframe.parse(raw_timeframe)
 
-        # Validate WebSocket timeframe support.
         get_websocket_timeframe(timeframe)
 
     except ValueError as exc:
@@ -88,8 +74,21 @@ async def market_websocket(
             "type": "error",
             "message": str(exc),
         })
-
         await websocket.close(code=1008)
+        return
+
+    manager = getattr(
+        websocket.app.state,
+        "market_stream_manager",
+        None,
+    )
+
+    if manager is None:
+        await websocket.send_json({
+            "type": "error",
+            "message": "Market stream manager is unavailable",
+        })
+        await websocket.close(code=1011)
         return
 
     await websocket.send_json({
@@ -99,13 +98,7 @@ async def market_websocket(
         "timeframe": timeframe.value,
     })
 
-    adapter = LBankWebSocketAdapter()
-
-    use_case = StreamCandles(
-        market_data=adapter,
-    )
-
-    candle_stream = use_case.execute(
+    candle_stream = manager.stream_candles(
         symbol=symbol,
         timeframe=timeframe,
     )
@@ -120,7 +113,6 @@ async def market_websocket(
             })
 
     stream_task = asyncio.create_task(send_candles())
-
     disconnect_task = asyncio.create_task(
         _wait_for_disconnect(websocket)
     )
@@ -132,6 +124,14 @@ async def market_websocket(
                 disconnect_task,
             },
             return_when=asyncio.FIRST_COMPLETED,
+        )
+
+        for task in pending:
+            task.cancel()
+
+        await asyncio.gather(
+            *pending,
+            return_exceptions=True,
         )
 
         if stream_task in done:
@@ -159,7 +159,6 @@ async def market_websocket(
                 "type": "error",
                 "message": "Market stream failed",
             })
-
             await websocket.close(code=1011)
 
         except Exception:
@@ -176,11 +175,4 @@ async def market_websocket(
             return_exceptions=True,
         )
 
-        close_stream = getattr(
-            candle_stream,
-            "aclose",
-            None,
-        )
-
-        if close_stream is not None:
-            await close_stream()
+        await candle_stream.aclose()

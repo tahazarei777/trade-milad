@@ -1,5 +1,5 @@
 import {defineStore} from 'pinia'
-import {computed, ref} from 'vue'
+import {computed, ref, shallowRef, triggerRef,} from 'vue'
 import type {Candle} from '../types'
 
 import {fetchCandles, fetchOlderCandles, fetchSymbols,} from '../services/market_service'
@@ -88,7 +88,7 @@ export const useMarketStore = defineStore(
         const symbolsLoading = ref(false)
         const symbolsError = ref<string | null>(null)
         const limit = ref(1000)
-        const candles = ref<Candle[]>([])
+        const candles = shallowRef<Candle[]>([])
         const loading = ref(false)
         const syncing = ref(false)
         const historyLoading = ref(false)
@@ -126,6 +126,7 @@ export const useMarketStore = defineStore(
             }
         }
 
+
         function upsertCandle(candle: Candle): void {
             const current = candles.value
             const lastIndex = current.length - 1
@@ -137,42 +138,36 @@ export const useMarketStore = defineStore(
                 return
             }
 
-            // Most common case: update the current candle.
+            // Update current candle without copying the full array.
             if (candle.time === last.time) {
-                candles.value = [
-                    ...current.slice(0, lastIndex),
-                    candle,
-                ]
+                current[lastIndex] = candle
 
+                triggerRef(candles)
                 source.value = 'lbank'
                 return
             }
 
-            // Normal live case: append a new candle.
+            // Append a new candle without copying historical candles.
             if (candle.time > last.time) {
-                candles.value = [
-                    ...current,
-                    candle,
-                ]
+                current.push(candle)
 
+                triggerRef(candles)
                 source.value = 'lbank'
                 return
             }
 
-            // Out-of-order message: binary search and upsert.
+            // Out-of-order message: use binary search.
             let low = 0
             let high = current.length - 1
 
             while (low <= high) {
-                const middle = Math.floor(
-                    (low + high) / 2,
-                )
-
+                const middle = Math.floor((low + high) / 2)
                 const middleTime = current[middle].time
 
                 if (middleTime === candle.time) {
                     const updated = [...current]
                     updated[middle] = candle
+
                     candles.value = updated
                     source.value = 'lbank'
                     return
@@ -186,12 +181,12 @@ export const useMarketStore = defineStore(
             }
 
             const updated = [...current]
-
             updated.splice(low, 0, candle)
 
             candles.value = updated
             source.value = 'lbank'
         }
+
 
         async function loadSymbols(): Promise<void> {
             symbolsLoading.value = true

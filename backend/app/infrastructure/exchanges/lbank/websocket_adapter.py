@@ -79,11 +79,13 @@ class LBankWebSocketAdapter:
                 )
 
                 async with websockets.connect(
-                    self.url,
-                    open_timeout=15,
-                    close_timeout=5,
-                    ping_interval=None,
-                    max_size=1024 * 1024,
+                        self.url,
+                        open_timeout=10,
+                        close_timeout=3,
+                        ping_interval=None,
+                        max_size=1024 * 1024,
+                        max_queue=16,
+                        compression=None,
                 ) as connection:
 
                     connected_at = asyncio.get_running_loop().time()

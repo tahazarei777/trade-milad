@@ -1,83 +1,32 @@
 <template>
   <div class="chart-view">
-    <ChartToolbar
-      @symbol="onSymbolChange"
-      @timeframe="onTimeframeChange"
-      @sync="syncMarket"
-      @reset="resetChart"
-      @latest="goToLatest"
-    />
-
     <div class="chart-wrapper">
       <TradingViewChart
-        :key="chartKey"
-        ref="chartRef"
-        :candles="market.candles"
-        :history-loading="market.historyLoading"
-        :history-exhausted="market.historyExhausted"
-        @near-history-start="loadOlderCandles"
+          :key="chartKey"
+          ref="chartRef"
+          :candles="market.candles"
+          :history-loading="market.historyLoading"
+          :history-exhausted="market.historyExhausted"
+          @near-history-start="loadOlderCandles"
       />
-
-      <div
-        v-if="market.loading && market.candles.length === 0"
-        class="chart-message loading-message"
-      >
-        در حال دریافت اطلاعات بازار...
-      </div>
-
-      <div
-        v-if="market.error"
-        class="chart-message error-message"
-        role="alert"
-      >
-        {{ market.error }}
-      </div>
-
-      <div
-        v-if="market.connectionError"
-        class="connection-message"
-      >
-        خطای اتصال: {{ market.connectionError }}
-      </div>
-
-      <div
-        v-if="market.historyLoading"
-        class="history-message"
-      >
-        در حال دریافت کندل‌های قدیمی‌تر...
-      </div>
-
-      <div
-        v-if="market.historyError"
-        class="history-error"
-      >
-        دریافت تاریخچه ناموفق بود: {{ market.historyError }}
-      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import {
-  computed,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-} from 'vue'
-
-import ChartToolbar from '../components/ChartToolbar.vue'
+import {computed, onBeforeUnmount, onMounted, ref, watch,} from 'vue'
 import TradingViewChart from '../components/TradingViewChart.vue'
-import { useMarketStore } from '../stores/market_store'
+import {useMarketStore} from '../stores/market_store'
 
 const market = useMarketStore()
 
 const chartRef = ref<
-  InstanceType<typeof TradingViewChart> | null
+    InstanceType<typeof TradingViewChart> | null
 >(null)
 
 const chartKey = computed(
-  () =>
-    `${market.exchange}:${market.symbol}:${market.timeframe}`,
+    () =>
+        `${market.exchange}:${market.symbol}:${market.timeframe}`,
 )
 
 let isUnmounted = false
@@ -112,7 +61,7 @@ async function onSymbolChange(symbol: string): Promise<void> {
 }
 
 async function onTimeframeChange(
-  timeframe: string,
+    timeframe: string,
 ): Promise<void> {
   if (!timeframe || timeframe === market.timeframe) {
     return
@@ -143,6 +92,11 @@ function goToLatest(): void {
   chartRef.value?.scrollToLatest()
 }
 
+watch(() => [market.symbol, market.timeframe], async () => {
+  market.stopLive()
+  await market.load()
+  if (!isUnmounted) market.startLive()
+})
 onMounted(() => {
   void initialize()
 })
@@ -154,6 +108,16 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.chart-view {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  flex: 1; /* تغییر از height: 100vh به flex: 1 */
+  min-height: 0;
+  overflow: hidden;
+  background: var(--tv-bg-primary);
+}
+
 .chart-view {
   display: flex;
   flex-direction: column;
