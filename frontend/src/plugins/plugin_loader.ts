@@ -73,26 +73,22 @@ export async function loadPlugins(force = false): Promise<void> {
       timeout: 15000,
       headers: { 'Cache-Control': 'no-cache' },
     })
-    const manifests = Array.isArray(response.data?.plugins)
-      ? response.data.plugins
-      : []
+    const manifests = Array.isArray(response.data?.plugins) ? response.data.plugins : []
 
     const loaded = await Promise.all(
       manifests.map(async (rawManifest): Promise<LoadedTool | null> => {
         if (!isValidManifest(rawManifest)) return null
-
         const manifest = rawManifest
         try {
+          // Version the ESM URL: changing manifest.version forces a fresh plugin module.
           const pluginUrl = new URL(manifest.frontend_url as string, window.location.origin)
           pluginUrl.searchParams.set('v', manifest.version || '0.1.0')
           const imported = await import(/* @vite-ignore */ pluginUrl.toString())
           const pluginModule = imported.default as PluginModule | undefined
-
           if (!pluginModule || typeof pluginModule.activate !== 'function') {
             console.warn(`[plugins] ${manifest.id} has no activate(context) export`)
             return null
           }
-
           return { manifest, module: pluginModule }
         } catch (error) {
           console.error(`[plugins] failed to load ${manifest.id}`, error)
@@ -100,7 +96,6 @@ export async function loadPlugins(force = false): Promise<void> {
         }
       }),
     )
-
     tools.value = loaded.filter((plugin): plugin is LoadedTool => plugin !== null)
   })()
 

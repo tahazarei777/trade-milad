@@ -1,9 +1,9 @@
 {
   "id": "drawing-tools",
   "title": "ابزارهای رسم",
-  "description": "نوار ابزار حرفه‌ای رسم، اندازه‌گیری و مدیریت ترسیمات نمودار",
+  "description": "۱۵ ابزار رسم با رندر زنده و هماهنگ با مقیاس‌های نمودار",
   "icon": "✏️",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "kind": "tool",
   "activation_mode": "persistent",
   "placement": "left-toolbar"
