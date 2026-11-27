@@ -4,14 +4,15 @@ import asyncio
 import json
 import logging
 import os
-from dataclasses import replace
 from collections.abc import AsyncIterator
-from typing import Any
+from dataclasses import replace
+from typing import Any, TypeAlias
 
 import websockets
 from websockets.exceptions import WebSocketException
 
 from app.domain.entities.candle import Candle
+from app.domain.entities.market_price import MarketPrice
 from app.domain.value_objects.timeframe import Timeframe
 from app.infrastructure.exchanges.lbank.mappers import (
     LBankMappingError,
@@ -19,16 +20,18 @@ from app.infrastructure.exchanges.lbank.mappers import (
     normalize_symbol,
     websocket_message_to_candle,
 )
+from app.infrastructure.exchanges.lbank.tick_mapper import (
+    websocket_message_to_market_price,
+)
 
 logger = logging.getLogger(__name__)
+MarketEvent: TypeAlias = Candle | MarketPrice
 
 
 class LBankWebSocketError(Exception):
     """Base error for LBank WebSocket connection."""
 
 
-# LBank offers three interchangeable WebSocket hosts. We rotate between
-# them on connection failure to survive host-specific / regional blocks.
 DEFAULT_WS_URLS = [
     "wss://www.lbkex.net/ws/V2/",
     "wss://api.lbkex.com/ws/V2/",
@@ -60,14 +63,15 @@ class LBankWebSocketAdapter:
         else:
             self.urls = list(DEFAULT_WS_URLS)
 
+        if not self.urls:
+            raise ValueError("At least one LBank WebSocket URL is required")
+
         self.url = self.urls[0]
         self.receive_timeout = receive_timeout
         self.pong_timeout = pong_timeout
         self.reconnect_initial = reconnect_initial
         self.reconnect_max = reconnect_max
         self.open_timeout = open_timeout
-        # "direct" => force no proxy; otherwise an explicit proxy URL,
-        # or None to let websockets auto-detect the OS/env proxy.
         self.proxy = proxy if proxy is not None else os.getenv("LBANK_WS_PROXY")
         self._url_index = 0
 
@@ -77,6 +81,18 @@ class LBankWebSocketAdapter:
         symbol: str,
         timeframe: Timeframe,
     ) -> AsyncIterator[Candle]:
+        """Backward-compatible candle-only iterator."""
+        async for event in self.stream_market_data(symbol=symbol, timeframe=timeframe):
+            if isinstance(event, Candle):
+                yield event
+
+    async def stream_market_data(
+        self,
+        *,
+        symbol: str,
+        timeframe: Timeframe,
+    ) -> AsyncIterator[MarketEvent]:
+        """Subscribe to kbar and tick on one upstream LBank socket."""
         symbol = normalize_symbol(symbol)
         timeframe = Timeframe(timeframe)
         lbank_timeframe = get_websocket_timeframe(timeframe)
@@ -84,12 +100,19 @@ class LBankWebSocketAdapter:
         delay = self.reconnect_initial
         last_candle: Candle | None = None
 
-        subscription = {
-            "action": "subscribe",
-            "subscribe": "kbar",
-            "kbar": lbank_timeframe,
-            "pair": symbol,
-        }
+        subscriptions = (
+            {
+                "action": "subscribe",
+                "subscribe": "kbar",
+                "kbar": lbank_timeframe,
+                "pair": symbol,
+            },
+            {
+                "action": "subscribe",
+                "subscribe": "tick",
+                "pair": symbol,
+            },
+        )
 
         while True:
             connected_at: float | None = None
@@ -97,20 +120,20 @@ class LBankWebSocketAdapter:
 
             try:
                 logger.info(
-                    "Connecting to LBank: %s %s (%s)",
+                    "Connecting to LBank market stream: %s %s (%s)",
                     symbol,
                     timeframe.value,
                     url,
                 )
 
-                connect_kwargs: dict[str, Any] = dict(
-                    open_timeout=self.open_timeout,
-                    close_timeout=3,
-                    ping_interval=None,
-                    max_size=1024 * 1024,
-                    max_queue=16,
-                    compression=None,
-                )
+                connect_kwargs: dict[str, Any] = {
+                    "open_timeout": self.open_timeout,
+                    "close_timeout": 3,
+                    "ping_interval": None,
+                    "max_size": 1024 * 1024,
+                    "max_queue": 64,
+                    "compression": None,
+                }
                 if self.proxy == "direct":
                     connect_kwargs["proxy"] = None
                 elif self.proxy:
@@ -120,8 +143,13 @@ class LBankWebSocketAdapter:
                     self.url = url
                     connected_at = asyncio.get_running_loop().time()
 
-                    await connection.send(json.dumps(subscription))
-                    logger.info("Subscribed to LBank kbar: %s", subscription)
+                    for subscription in subscriptions:
+                        await connection.send(json.dumps(subscription))
+                    logger.info(
+                        "Subscribed to LBank kbar and tick: %s %s",
+                        symbol,
+                        timeframe.value,
+                    )
 
                     while True:
                         raw_message = await self._receive(connection)
@@ -130,25 +158,34 @@ class LBankWebSocketAdapter:
                             continue
 
                         action = payload.get("action")
-
                         if action == "ping":
                             ping_value = payload.get("ping")
                             if ping_value is not None:
                                 await connection.send(
-                                    json.dumps(
-                                        {"action": "pong", "pong": ping_value}
-                                    )
+                                    json.dumps({"action": "pong", "pong": ping_value})
                                 )
                             continue
-
                         if action == "pong":
                             continue
 
-                        if payload.get("type") != "kbar":
-                            continue
-
+                        message_type = payload.get("type")
                         received_pair = str(payload.get("pair", "")).strip().lower()
                         if received_pair and received_pair != symbol:
+                            continue
+
+                        if message_type == "tick":
+                            try:
+                                market_price = websocket_message_to_market_price(
+                                    message=payload,
+                                    symbol=symbol,
+                                )
+                            except LBankMappingError as exc:
+                                logger.warning("Ignoring invalid LBank tick: %s", exc)
+                                continue
+                            yield market_price
+                            continue
+
+                        if message_type != "kbar":
                             continue
 
                         try:
@@ -157,11 +194,10 @@ class LBankWebSocketAdapter:
                                 symbol=symbol,
                                 timeframe=timeframe,
                             )
-                        except LBankMappingError:
-                            logger.exception("Invalid LBank kbar message")
+                        except LBankMappingError as exc:
+                            logger.warning("Ignoring invalid LBank kbar: %s", exc)
                             continue
 
-                        # Live updates: do not trust local-clock is_closed.
                         candle = replace(candle, is_closed=False)
 
                         if last_candle is None:
@@ -170,7 +206,7 @@ class LBankWebSocketAdapter:
                             continue
 
                         if candle.open_time < last_candle.open_time:
-                            logger.warning(
+                            logger.debug(
                                 "Ignoring older LBank candle: received=%s latest=%s",
                                 candle.open_time,
                                 last_candle.open_time,
@@ -182,21 +218,14 @@ class LBankWebSocketAdapter:
                             yield candle
                             continue
 
-                        # A newer candle arrived -> previous one is closed.
-                        closed_previous = replace(last_candle, is_closed=True)
-                        yield closed_previous
-
+                        yield replace(last_candle, is_closed=True)
                         last_candle = candle
                         yield candle
 
             except asyncio.CancelledError:
-                logger.info(
-                    "LBank stream cancelled: %s %s", symbol, timeframe.value
-                )
+                logger.info("LBank stream cancelled: %s %s", symbol, timeframe.value)
                 raise
-
             except (TimeoutError, OSError, WebSocketException) as exc:
-                # Expected connectivity problems: concise warning + rotate host.
                 logger.warning(
                     "LBank WS connect failed (%s): %s %s — %s",
                     url,
@@ -205,14 +234,12 @@ class LBankWebSocketAdapter:
                     exc,
                 )
                 self._url_index += 1
-
             except Exception:
                 logger.exception(
                     "LBank WebSocket disconnected: %s %s", symbol, timeframe.value
                 )
                 self._url_index += 1
 
-            # Exponential reconnect backoff.
             uptime = (
                 asyncio.get_running_loop().time() - connected_at
                 if connected_at is not None
@@ -257,7 +284,4 @@ class LBankWebSocketAdapter:
             logger.debug("Ignoring non-JSON LBank message: %r", raw_message)
             return None
 
-        if not isinstance(payload, dict):
-            return None
-
-        return payload
+        return payload if isinstance(payload, dict) else None

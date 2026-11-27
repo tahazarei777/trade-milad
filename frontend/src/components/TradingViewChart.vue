@@ -1,7 +1,11 @@
 <template>
   <div ref="chartEl" class="tv-chart-container">
-    <button class="free-pan-toggle" :class="{ on: freePan }" @click="toggleFreePan"
-            :title="freePan ? 'حالت آزاد روشن (درگ = X و Y)' : 'حالت خودکار'">
+    <button
+      class="free-pan-toggle"
+      :class="{ on: freePan }"
+      @click="toggleFreePan"
+      :title="freePan ? 'حالت آزاد روشن (درگ = X و Y)' : 'حالت خودکار'"
+    >
       {{ freePan ? '🔓 آزاد' : '🔒 خودکار' }}
     </button>
   </div>
@@ -10,15 +14,26 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useChartContextStore } from '../stores/chart_context_store'
-
-import type { CandlestickData, IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts'
-import { CandlestickSeries, ColorType, createChart, CrosshairMode } from 'lightweight-charts'
-
+import type {
+  CandlestickData,
+  IChartApi,
+  IPriceLine,
+  ISeriesApi,
+  UTCTimestamp,
+} from 'lightweight-charts'
+import {
+  CandlestickSeries,
+  ColorType,
+  createChart,
+  CrosshairMode,
+  LineStyle,
+} from 'lightweight-charts'
 import type { Candle } from '../types'
 import { attachPriceScaleControl } from '../chart/interactions/priceScaleControl.ts'
 
 interface Props {
   candles: Candle[]
+  livePrice: number | null
   historyLoading: boolean
   historyExhausted: boolean
 }
@@ -30,7 +45,6 @@ const emit = defineEmits<{
 }>()
 
 const chartEl = ref<HTMLElement | null>(null)
-
 const INITIAL_VISIBLE_CANDLES = 180
 const HISTORY_LOAD_THRESHOLD = 20
 const freePan = ref(false)
@@ -40,20 +54,16 @@ type ChartCandle = CandlestickData<UTCTimestamp>
 let chart: IChartApi | null = null
 let series: ISeriesApi<'Candlestick'> | null = null
 let resizeObserver: ResizeObserver | null = null
-
+let livePriceLine: IPriceLine | null = null
 let renderedSource: Candle[] | null = null
 let renderedLength = 0
 let renderedFirstTime: number | null = null
 let renderedLast: Candle | null = null
 
 function toChartCandle(candle: Candle): ChartCandle {
-  // Lightweight Charts timestamp must be in seconds.
-  // Convert milliseconds to seconds when necessary.
-  const timestamp =
-    candle.time > 10_000_000_000
-      ? Math.floor(candle.time / 1000)
-      : Math.floor(candle.time)
-
+  const timestamp = candle.time > 10_000_000_000
+    ? Math.floor(candle.time / 1000)
+    : Math.floor(candle.time)
   return {
     time: timestamp as UTCTimestamp,
     open: candle.open,
@@ -77,30 +87,64 @@ function isSameCandle(first: Candle, second: Candle): boolean {
   )
 }
 
-function setInitialVisibleRange(dataLength: number): void {
-  if (!chart || dataLength === 0) {
+function updateLivePriceLine(): void {
+  if (!series) return
+
+  // Prefer the exchange's tick.latest. Until the first tick arrives,
+  // use the most recent kbar close as a temporary fallback marker.
+  const isLivePrice = (
+    typeof props.livePrice === 'number' &&
+    Number.isFinite(props.livePrice) &&
+    props.livePrice > 0
+  )
+  const fallbackClose = props.candles[props.candles.length - 1]?.close ?? null
+  const price = isLivePrice ? props.livePrice : fallbackClose
+
+  if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) {
+    if (livePriceLine) {
+      series.removePriceLine(livePriceLine)
+      livePriceLine = null
+    }
     return
   }
 
+  const options = {
+    price,
+    color: isLivePrice ? '#2962FF' : '#787B86',
+    lineWidth: 1 as const,
+    lineStyle: LineStyle.Dotted,
+    lineVisible: true,
+    axisLabelVisible: true,
+    axisLabelColor: isLivePrice ? '#2962FF' : '#787B86',
+    axisLabelTextColor: '#FFFFFF',
+    title: isLivePrice ? 'LIVE' : 'CLOSE',
+  }
+
+  if (!livePriceLine) {
+    livePriceLine = series.createPriceLine(options)
+  } else {
+    // Updating IPriceLine avoids removing/recreating the label on every tick.
+    livePriceLine.applyOptions(options)
+  }
+}
+
+function setInitialVisibleRange(dataLength: number): void {
+  if (!chart || dataLength === 0) return
   const from = Math.max(0, dataLength - INITIAL_VISIBLE_CANDLES)
   const to = dataLength + 5
-
   chart.timeScale().setVisibleLogicalRange({ from, to })
 }
 
 function renderCandles(nextCandles: Candle[]): void {
-  if (!chart || !series) {
-    return
-  }
+  if (!chart || !series) return
 
   if (nextCandles.length === 0) {
     series.setData([])
-
     renderedSource = nextCandles
     renderedLength = 0
     renderedFirstTime = null
     renderedLast = null
-
+    updateLivePriceLine()
     return
   }
 
@@ -111,30 +155,25 @@ function renderCandles(nextCandles: Candle[]): void {
       }
     } else if (nextCandles.length === renderedLength) {
       const last = nextCandles[nextCandles.length - 1]
-
       if (!renderedLast || !isSameCandle(renderedLast, last)) {
         series.update(toChartCandle(last))
       }
     } else {
-      // Dataset was shortened.
       series.setData(toChartData(nextCandles))
     }
 
     renderedLength = nextCandles.length
     renderedFirstTime = nextCandles[0].time
     renderedLast = { ...nextCandles[nextCandles.length - 1] }
-
+    updateLivePriceLine()
     return
   }
 
   const previousFirstTime = renderedFirstTime
   const visibleRange = chart.timeScale().getVisibleLogicalRange()
-
-  const previousFirstIndex =
-    previousFirstTime === null
-      ? -1
-      : nextCandles.findIndex(candle => candle.time === previousFirstTime)
-
+  const previousFirstIndex = previousFirstTime === null
+    ? -1
+    : nextCandles.findIndex(candle => candle.time === previousFirstTime)
   const isHistoryPrepended = previousFirstIndex > 0
 
   series.setData(toChartData(nextCandles))
@@ -154,26 +193,16 @@ function renderCandles(nextCandles: Candle[]): void {
   renderedLength = nextCandles.length
   renderedFirstTime = nextCandles[0].time
   renderedLast = { ...nextCandles[nextCandles.length - 1] }
+  updateLivePriceLine()
 }
 
 function onVisibleRangeChanged(range: { from: number; to: number } | null): void {
-  if (!range) return
-  if (props.historyLoading) return
-  if (props.historyExhausted) return
-  if (props.candles.length === 0) return
-
-  // When the user gets close to the oldest candle,
-  // ask the Store to load another historical page.
-  if (range.from <= HISTORY_LOAD_THRESHOLD) {
-    emit('near-history-start')
-  }
+  if (!range || props.historyLoading || props.historyExhausted || props.candles.length === 0) return
+  if (range.from <= HISTORY_LOAD_THRESHOLD) emit('near-history-start')
 }
 
 function resizeChart(): void {
-  if (!chart || !chartEl.value) {
-    return
-  }
-
+  if (!chart || !chartEl.value) return
   chart.applyOptions({
     width: Math.max(1, chartEl.value.clientWidth),
     height: Math.max(1, chartEl.value.clientHeight),
@@ -181,41 +210,25 @@ function resizeChart(): void {
 }
 
 function initializeChart(): void {
-  if (!chartEl.value) {
-    return
-  }
+  if (!chartEl.value) return
 
   chart = createChart(chartEl.value, {
     width: Math.max(1, chartEl.value.clientWidth),
     height: chartEl.value.clientHeight || 500,
-
     layout: {
-      background: {
-        type: ColorType.Solid,
-        color: '#131722',
-      },
+      background: { type: ColorType.Solid, color: '#131722' },
       textColor: '#d1d4dc',
     },
-
     grid: {
-      vertLines: {
-        color: '#1e222d',
-      },
-      horzLines: {
-        color: '#1e222d',
-      },
+      vertLines: { color: '#1e222d' },
+      horzLines: { color: '#1e222d' },
     },
-
-    crosshair: {
-      mode: CrosshairMode.Normal,
-    },
-
+    crosshair: { mode: CrosshairMode.Normal },
     rightPriceScale: {
       borderColor: '#2a2e39',
       autoScale: true,
       scaleMargins: { top: 0.1, bottom: 0.1 },
     },
-
     timeScale: {
       borderColor: '#2a2e39',
       timeVisible: true,
@@ -223,7 +236,6 @@ function initializeChart(): void {
       rightOffset: 5,
       barSpacing: 7,
     },
-
     handleScroll: {
       mouseWheel: true,
       pressedMouseMove: true,
@@ -233,14 +245,8 @@ function initializeChart(): void {
     handleScale: {
       mouseWheel: true,
       pinch: true,
-      axisPressedMouseMove: {
-        time: true,
-        price: true,
-      },
-      axisDoubleClickReset: {
-        time: true,
-        price: true,
-      },
+      axisPressedMouseMove: { time: true, price: true },
+      axisDoubleClickReset: { time: true, price: true },
     },
   })
 
@@ -250,30 +256,27 @@ function initializeChart(): void {
     borderVisible: false,
     wickUpColor: '#26a69a',
     wickDownColor: '#ef5350',
+    // Disable the candle-close marker; the separate LIVE price line owns
+    // the right-axis label so it can follow tick.latest between kbar updates.
+    lastValueVisible: false,
+    priceLineVisible: false,
   })
 
   chart.timeScale().subscribeVisibleLogicalRangeChange(onVisibleRangeChanged)
   chartCtx.set(chart, series, chartEl.value)
 
-  resizeObserver = new ResizeObserver(() => {
-    resizeChart()
-  })
+  resizeObserver = new ResizeObserver(resizeChart)
   resizeObserver.observe(chartEl.value)
-
   renderCandles(props.candles)
+  updateLivePriceLine()
 
-  // Price scale control accepts the chart, its container and options.
-  // The candle series is not an argument of this helper.
   detachPriceControl = attachPriceScaleControl(chart, chartEl.value, {
     isFreePan: () => freePan.value,
   })
 }
 
 function resetView(): void {
-  if (!chart || props.candles.length === 0) {
-    return
-  }
-
+  if (!chart || props.candles.length === 0) return
   chart.timeScale().fitContent()
 }
 
@@ -288,34 +291,22 @@ function toggleFreePan(): void {
 
 defineExpose({ resetView, scrollToLatest, toggleFreePan })
 
-watch(
-  () => props.candles,
-  candles => {
-    renderCandles(candles)
-  },
-  {
-    flush: 'post',
-  },
-)
+watch(() => props.candles, candles => renderCandles(candles), { flush: 'post' })
+watch(() => props.livePrice, () => updateLivePriceLine(), { flush: 'sync' })
 
-onMounted(() => {
-  initializeChart()
-})
+onMounted(initializeChart)
 
 onBeforeUnmount(() => {
   chartCtx.clear()
   detachPriceControl?.()
-
-  if (chart) {
-    chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleRangeChanged)
-  }
-
+  if (series && livePriceLine) series.removePriceLine(livePriceLine)
+  if (chart) chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleRangeChanged)
   resizeObserver?.disconnect()
   chart?.remove()
-
   resizeObserver = null
   chart = null
   series = null
+  livePriceLine = null
   renderedSource = null
   renderedLength = 0
   renderedFirstTime = null

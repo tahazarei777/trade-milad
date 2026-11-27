@@ -10,7 +10,7 @@ from django.utils import timezone
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
-from app.infrastructure.persistence.django_app.models import PriceAlert
+from app.infrastructure.persistence.django_app.models.price_alert import PriceAlert
 
 router = APIRouter()
 SYMBOL_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9._-]*/[A-Z0-9][A-Z0-9._-]*$")

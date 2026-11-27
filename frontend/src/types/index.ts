@@ -8,6 +8,14 @@ export interface Candle {
   is_closed: boolean
 }
 
+/** Latest traded market price. timestamp is Unix milliseconds. */
+export interface MarketPrice {
+  exchange: string
+  symbol: string
+  price: number
+  timestamp: number
+}
+
 export interface CandleListResponse {
   exchange: string
   symbol: string

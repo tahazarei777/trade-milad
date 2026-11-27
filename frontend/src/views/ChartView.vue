@@ -5,6 +5,7 @@
         :key="chartKey"
         ref="chartRef"
         :candles="market.candles"
+        :live-price="market.livePrice?.price ?? null"
         :history-loading="market.historyLoading"
         :history-exhausted="market.historyExhausted"
         @near-history-start="loadOlderCandles"
@@ -19,31 +20,17 @@ import TradingViewChart from '../components/TradingViewChart.vue'
 import { useMarketStore } from '../stores/market_store'
 
 const market = useMarketStore()
-
 const chartRef = ref<InstanceType<typeof TradingViewChart> | null>(null)
-
-const chartKey = computed(
-  () => `${market.exchange}:${market.symbol}:${market.timeframe}`,
-)
-
+const chartKey = computed(() => `${market.exchange}:${market.symbol}:${market.timeframe}`)
 let isUnmounted = false
 
 async function initialize(): Promise<void> {
-  await Promise.all([
-    market.loadSymbols(),
-    market.load(),
-  ])
-
-  if (!isUnmounted) {
-    market.startLive()
-  }
+  await Promise.all([market.loadSymbols(), market.load()])
+  if (!isUnmounted) market.startLive()
 }
 
 function loadOlderCandles(): void {
-  if (market.historyLoading || market.historyExhausted) {
-    return
-  }
-
+  if (market.historyLoading || market.historyExhausted) return
   void market.loadOlder()
 }
 
@@ -55,16 +42,12 @@ function goToLatest(): void {
   chartRef.value?.scrollToLatest()
 }
 
-// Expose these methods to App.vue, which handles TopNavbar events.
 defineExpose({ resetChart, goToLatest })
 
 watch(() => [market.symbol, market.timeframe], async () => {
   market.stopLive()
   await market.load()
-
-  if (!isUnmounted) {
-    market.startLive()
-  }
+  if (!isUnmounted) market.startLive()
 })
 
 onMounted(() => {
