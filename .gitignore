@@ -128,7 +128,8 @@ pnpm-debug.log*
 # ==========================================
 # Docker
 # ==========================================
-
+docker-compose.yml
+*.txt
 # Keep Dockerfile and docker-compose files tracked.
 # Ignore local overrides
 docker-compose.override.yml
