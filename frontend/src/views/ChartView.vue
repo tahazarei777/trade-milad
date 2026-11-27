@@ -1,13 +1,16 @@
 <template>
   <div class="chart-view">
-    <!-- نوار بالای تایم‌فریم (بعداً در گام ۴ کامل می‌شود) -->
     <div class="timeframe-bar">
-      <button v-for="tf in timeframes" :key="tf" @click="changeTimeframe(tf)">
+      <button
+        v-for="tf in timeframes"
+        :key="tf"
+        :class="{ active: tf === activeTimeframe }"
+        @click="changeTimeframe(tf)"
+      >
         {{ tf }}
       </button>
     </div>
 
-    <!-- چارت جدید TradingView-style -->
     <div class="chart-wrapper">
       <TradingViewChart :candles="formattedCandles" />
     </div>
@@ -15,26 +18,34 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
-import { useMarketStore } from '@/stores/market'; // مسیر استور خود را تنظیم کنید
-import TradingViewChart from '@/components/TradingViewChart.vue';
-
-const market = useMarketStore();
-
-// فرض بر این است که market.candles آرایه‌ای از کندل‌ها با ساختار فعلی شماست
-const formattedCandles = computed(() => {
-  return market.candles.map((c: any) => ({
-    time: c.time, // یا c.timestamp، بسته به ساختار داده شما
-    open: c.open,
-    high: c.high,
-    low: c.low,
-    close: c.close,
-  }));
-});
+import { computed, ref } from 'vue';
+import TradingViewChart from '../components/TradingViewChart.vue';
 
 const timeframes = ['1m', '5m', '15m', '1h', '4h', '1d'];
+const activeTimeframe = ref('1h');
+
+const now = Math.floor(Date.now() / 1000);
+const candles = ref(
+  Array.from({ length: 200 }).map((_, i) => {
+    const base = 60000 + Math.sin(i / 10) * 500 + i * 2;
+    const open = base;
+    const close = base + (Math.random() - 0.5) * 200;
+    const high = Math.max(open, close) + Math.random() * 100;
+    const low = Math.min(open, close) - Math.random() * 100;
+    return {
+      time: (now - (200 - i) * 3600) as any,
+      open,
+      high,
+      low,
+      close,
+    };
+  })
+);
+
+const formattedCandles = computed(() => candles.value);
+
 const changeTimeframe = (tf: string) => {
-  market.setTimeframe(tf); // متد موجود در استور شما
+  activeTimeframe.value = tf;
 };
 </script>
 
@@ -45,13 +56,15 @@ const changeTimeframe = (tf: string) => {
   height: 100vh;
   background: #131722;
 }
+
 .timeframe-bar {
   display: flex;
-  gap: 4px;
+  gap: 2px;
   padding: 8px 12px;
   background: #1e222d;
   border-bottom: 1px solid #2a2e39;
 }
+
 .timeframe-bar button {
   background: transparent;
   border: none;
@@ -61,9 +74,16 @@ const changeTimeframe = (tf: string) => {
   cursor: pointer;
   font-size: 13px;
 }
+
 .timeframe-bar button:hover {
   background: #2a2e39;
 }
+
+.timeframe-bar button.active {
+  background: #2962ff;
+  color: #fff;
+}
+
 .chart-wrapper {
   flex: 1;
   position: relative;

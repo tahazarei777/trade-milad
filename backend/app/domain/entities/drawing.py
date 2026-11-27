@@ -1,10 +1,32 @@
+
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
 from enum import Enum
+import json
+import math
+import re
 from typing import Any
 from uuid import UUID, uuid4
+
+from app.domain.value_objects.timeframe import Timeframe
+
+
+MAX_GEOMETRY_BYTES = 64 * 1024
+MAX_STYLE_BYTES = 32 * 1024
+MAX_JSON_DEPTH = 16
+
+TOOL_ID_PATTERN = re.compile(
+    r"^[a-z0-9][a-z0-9._-]{0,63}$"
+)
+
+EXCHANGE_PATTERN = re.compile(
+    r"^[a-z0-9_-]{1,32}$"
+)
+
+SYMBOL_PATTERN = re.compile(
+    r"^[A-Z0-9][A-Z0-9._-]*/[A-Z0-9][A-Z0-9._-]*$"
+)
 
 
 def utc_now() -> datetime:
@@ -12,6 +34,13 @@ def utc_now() -> datetime:
 
 
 class DrawingType(str, Enum):
+    """
+    Legacy constants.
+
+    New extensions must use arbitrary tool_id strings.
+    This enum is not a whitelist.
+    """
+
     HORIZONTAL_LINE = "horizontal_line"
     TREND_LINE = "trend_line"
     RECTANGLE = "rectangle"
@@ -20,98 +49,99 @@ class DrawingType(str, Enum):
     ARROW = "arrow"
 
 
-def normalize_price(value: Any) -> str:
-    try:
-        price = Decimal(str(value))
-    except (InvalidOperation, ValueError, TypeError) as exc:
-        raise ValueError("Invalid drawing price") from exc
-
-    if not price.is_finite() or price <= 0:
-        raise ValueError("Drawing price must be positive and finite")
-
-    return str(price)
+class DrawingLockedError(ValueError):
+    """Raised when a locked drawing is modified."""
 
 
-def normalize_point(point: dict[str, Any]) -> dict[str, Any]:
-    if not isinstance(point, dict):
-        raise ValueError("Point must be a dictionary")
+def _validate_json_value(
+    value: Any,
+    depth: int = 0,
+) -> None:
+    if depth > MAX_JSON_DEPTH:
+        raise ValueError("Drawing JSON is too deeply nested")
 
-    if "time" not in point or "price" not in point:
-        raise ValueError("Point requires time and price")
+    if value is None or isinstance(value, (str, bool, int)):
+        return
 
-    timestamp = point["time"]
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(
+                "Drawing JSON cannot contain NaN or Infinity"
+            )
+        return
 
-    if (
-        isinstance(timestamp, bool)
-        or not isinstance(timestamp, int)
-        or timestamp <= 0
-    ):
-        raise ValueError(
-            "Point time must be a positive Unix timestamp in seconds"
-        )
+    if isinstance(value, list):
+        for item in value:
+            _validate_json_value(item, depth + 1)
+        return
 
-    return {
-        "time": timestamp,
-        "price": normalize_price(point["price"]),
-    }
-
-
-def normalize_geometry(
-    tool_type: DrawingType,
-    geometry: dict[str, Any],
-) -> dict[str, Any]:
-
-    geometry = deepcopy(geometry)
-
-    if not isinstance(geometry, dict):
-        raise ValueError("Geometry must be a dictionary")
-
-    if tool_type == DrawingType.HORIZONTAL_LINE:
-        if "price" not in geometry:
-            raise ValueError("Horizontal line requires price")
-
-        geometry["price"] = normalize_price(
-            geometry["price"]
-        )
-
-    elif tool_type in {
-        DrawingType.TREND_LINE,
-        DrawingType.RECTANGLE,
-        DrawingType.FIBONACCI,
-        DrawingType.ARROW,
-    }:
-        for key in ("start", "end"):
-            if key not in geometry:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
                 raise ValueError(
-                    f"{tool_type.value} requires {key}"
+                    "Drawing JSON object keys must be strings"
                 )
 
-            geometry[key] = normalize_point(
-                geometry[key]
-            )
+            _validate_json_value(item, depth + 1)
+        return
 
-    elif tool_type == DrawingType.TEXT:
-        if "anchor" not in geometry:
-            raise ValueError("Text requires an anchor point")
+    raise ValueError(
+        f"Unsupported drawing JSON value: {type(value).__name__}"
+    )
 
-        if "text" not in geometry:
-            raise ValueError("Text content is required")
 
-        geometry["anchor"] = normalize_point(
-            geometry["anchor"]
+def normalize_json_object(
+    value: dict[str, Any],
+    *,
+    field_name: str,
+    max_bytes: int,
+) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(
+            f"{field_name} must be an object"
         )
 
-        if not isinstance(geometry["text"], str):
-            raise ValueError("Text content must be a string")
+    _validate_json_value(value)
 
-    return geometry
+    try:
+        serialized = json.dumps(
+            value,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Invalid {field_name} JSON"
+        ) from exc
+
+    if len(serialized.encode("utf-8")) > max_bytes:
+        raise ValueError(
+            f"{field_name} exceeds the allowed size"
+        )
+
+    return deepcopy(value)
 
 
 @dataclass(slots=True)
 class Drawing:
-    chart_id: UUID
-    tool_type: DrawingType
+    """
+    Exchange-independent drawing persistence entity.
+
+    A drawing is identified by:
+    exchange + symbol + timeframe + tool_id + geometry.
+
+    Each extension defines its own geometry and style schema.
+    The backend validates JSON safety, not tool-specific geometry.
+    """
+
     geometry: dict[str, Any]
+
+    tool_id: str | None = None
+
+    exchange: str = "lbank"
+    symbol: str = "BTC/USDT"
+    timeframe: Timeframe = Timeframe.ONE_MINUTE
 
     id: UUID = field(default_factory=uuid4)
 
@@ -125,79 +155,175 @@ class Drawing:
     created_at: datetime = field(default_factory=utc_now)
     updated_at: datetime = field(default_factory=utc_now)
 
-    def __post_init__(self) -> None:
-        if not isinstance(self.chart_id, UUID):
-            raise ValueError("chart_id must be a UUID")
+    # Temporary compatibility fields.
+    # These are not stored in the new database schema.
+    chart_id: UUID | None = None
+    tool_type: DrawingType | str | None = None
 
+    def __post_init__(self) -> None:
+        self._normalize_identity()
+        self._validate_id()
+        self._normalize_geometry()
+        self._normalize_style()
+        self._validate_state()
+        self._normalize_timestamps()
+
+    def _normalize_identity(self) -> None:
+        self.exchange = self.exchange.strip().lower()
+
+        if not EXCHANGE_PATTERN.fullmatch(self.exchange):
+            raise ValueError("Invalid exchange")
+
+        self.symbol = (
+            self.symbol.strip()
+            .upper()
+            .replace("_", "/")
+        )
+
+        if not SYMBOL_PATTERN.fullmatch(self.symbol):
+            raise ValueError("Invalid trading symbol")
+
+        if not isinstance(self.timeframe, Timeframe):
+            self.timeframe = Timeframe.parse(
+                str(self.timeframe)
+            )
+
+        # Backward-compatible conversion from the old enum.
+        if self.tool_id is None:
+            if isinstance(self.tool_type, DrawingType):
+                self.tool_id = self.tool_type.value
+            elif isinstance(self.tool_type, str):
+                self.tool_id = self.tool_type
+
+        if not isinstance(self.tool_id, str):
+            raise ValueError("tool_id is required")
+
+        self.tool_id = self.tool_id.strip().lower()
+
+        if not TOOL_ID_PATTERN.fullmatch(self.tool_id):
+            raise ValueError("Invalid tool_id")
+
+    def _validate_id(self) -> None:
         if not isinstance(self.id, UUID):
             raise ValueError("Drawing ID must be a UUID")
 
-        if not isinstance(self.tool_type, DrawingType):
-            self.tool_type = DrawingType(self.tool_type)
+        if (
+            self.chart_id is not None
+            and not isinstance(self.chart_id, UUID)
+        ):
+            raise ValueError("Invalid legacy chart_id")
 
-        self.geometry = normalize_geometry(
-            self.tool_type,
+    def _normalize_geometry(self) -> None:
+        self.geometry = normalize_json_object(
             self.geometry,
+            field_name="geometry",
+            max_bytes=MAX_GEOMETRY_BYTES,
         )
 
-        if not isinstance(self.style, dict):
-            raise ValueError("Drawing style must be a dictionary")
+    def _normalize_style(self) -> None:
+        self.style = normalize_json_object(
+            self.style,
+            field_name="style",
+            max_bytes=MAX_STYLE_BYTES,
+        )
 
-        self.style = deepcopy(self.style)
-
-        if not isinstance(self.z_index, int) or isinstance(
-            self.z_index, bool
-        ):
-            raise ValueError("z_index must be an integer")
-
+    def _validate_state(self) -> None:
         if not isinstance(self.is_visible, bool):
             raise ValueError("is_visible must be boolean")
 
         if not isinstance(self.is_locked, bool):
             raise ValueError("is_locked must be boolean")
 
-        self.created_at = self._normalize_datetime(
-            self.created_at
-        )
+        if (
+            isinstance(self.z_index, bool)
+            or not isinstance(self.z_index, int)
+            or self.z_index < 0
+        ):
+            raise ValueError(
+                "z_index must be a non-negative integer"
+            )
 
-        self.updated_at = self._normalize_datetime(
-            self.updated_at
-        )
+    def _normalize_timestamps(self) -> None:
+        for field_name in ("created_at", "updated_at"):
+            value = getattr(self, field_name)
 
-    @staticmethod
-    def _normalize_datetime(value: datetime) -> datetime:
-        if value.tzinfo is None:
-            raise ValueError("Datetime must be timezone-aware")
+            if (
+                not isinstance(value, datetime)
+                or value.utcoffset() is None
+            ):
+                raise ValueError(
+                    f"{field_name} must be timezone-aware"
+                )
 
-        return value.astimezone(timezone.utc)
+            setattr(
+                self,
+                field_name,
+                value.astimezone(timezone.utc),
+            )
 
     def update(
         self,
+        *,
         geometry: dict[str, Any] | None = None,
         style: dict[str, Any] | None = None,
+        is_visible: bool | None = None,
+        is_locked: bool | None = None,
+        z_index: int | None = None,
     ) -> None:
 
         if self.is_locked:
-            raise ValueError("Drawing is locked")
+            # Explicitly unlocking allows modification
+            # in the same operation.
+            if is_locked is not False:
+                if (
+                    geometry is not None
+                    or style is not None
+                    or z_index is not None
+                ):
+                    raise DrawingLockedError(
+                        "Drawing is locked"
+                    )
+
+        if is_locked is False:
+            self.is_locked = False
 
         if geometry is not None:
-            self.geometry = normalize_geometry(
-                self.tool_type,
+            self.geometry = normalize_json_object(
                 geometry,
+                field_name="geometry",
+                max_bytes=MAX_GEOMETRY_BYTES,
             )
 
         if style is not None:
-            if not isinstance(style, dict):
-                raise ValueError("Style must be a dictionary")
+            self.style = normalize_json_object(
+                style,
+                field_name="style",
+                max_bytes=MAX_STYLE_BYTES,
+            )
 
-            self.style = deepcopy(style)
+        if is_visible is not None:
+            if not isinstance(is_visible, bool):
+                raise ValueError(
+                    "is_visible must be boolean"
+                )
+            self.is_visible = is_visible
 
-        self.updated_at = utc_now()
+        if z_index is not None:
+            if (
+                isinstance(z_index, bool)
+                or not isinstance(z_index, int)
+                or z_index < 0
+            ):
+                raise ValueError(
+                    "z_index must be a non-negative integer"
+                )
+            self.z_index = z_index
 
-    def set_visibility(self, visible: bool) -> None:
-        self.is_visible = visible
-        self.updated_at = utc_now()
+        if is_locked is not None:
+            if not isinstance(is_locked, bool):
+                raise ValueError(
+                    "is_locked must be boolean"
+                )
+            self.is_locked = is_locked
 
-    def set_lock(self, locked: bool) -> None:
-        self.is_locked = locked
         self.updated_at = utc_now()

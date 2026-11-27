@@ -1,23 +1,27 @@
-import logging
 import os
-from contextlib import asynccontextmanager
-
-import django
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-
-
-logger = logging.getLogger(__name__)
-
 
 os.environ.setdefault(
     "DJANGO_SETTINGS_MODULE",
     "app.config.django_settings",
 )
 
+import django
+
 # Keep Django initialization because the project may still use
 # Django ORM for charts and drawings.
 django.setup()
+
+
+import logging
+from contextlib import asynccontextmanager
+
+from app.presentation.api.drawings import (
+    router as drawings_router,
+)
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+logger = logging.getLogger(__name__)
 
 
 from app.presentation.api import market as market_api  # noqa: E402
@@ -42,7 +46,6 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -54,9 +57,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
 app.include_router(market_api.router)
 app.include_router(market_websocket_router)
+app.include_router(drawings_router)
 
 
 @app.get("/health")

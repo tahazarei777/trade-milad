@@ -1,33 +1,32 @@
-﻿
-import uuid
+﻿import uuid
 
 from django.db import models
 
 
 class Drawing(models.Model):
 
-    class DrawingType(models.TextChoices):
-        HORIZONTAL_LINE = "horizontal_line", "Horizontal Line"
-        TREND_LINE = "trend_line", "Trend Line"
-        RECTANGLE = "rectangle", "Rectangle"
-        FIBONACCI = "fibonacci", "Fibonacci"
-        TEXT = "text", "Text"
-        ARROW = "arrow", "Arrow"
     id = models.UUIDField(
         primary_key=True,
         default=uuid.uuid4,
         editable=False,
     )
 
-    chart = models.ForeignKey(
-        "trade_persistence.Chart",
-        on_delete=models.CASCADE,
-        related_name="drawings",
+    exchange = models.CharField(
+        max_length=32,
     )
 
-    tool_type = models.CharField(
-        max_length=32,
-        choices=DrawingType.choices,
+    symbol = models.CharField(
+        max_length=64,
+    )
+
+    timeframe = models.CharField(
+        max_length=16,
+    )
+
+    # No Django choices: extensions can introduce new tools
+    # without requiring a database migration.
+    tool_id = models.CharField(
+        max_length=64,
     )
 
     geometry = models.JSONField(
@@ -62,39 +61,30 @@ class Drawing(models.Model):
     class Meta:
         db_table = "drawings"
 
-        ordering = ["z_index", "created_at"]
+        ordering = [
+            "exchange",
+            "symbol",
+            "timeframe",
+            "z_index",
+            "created_at",
+        ]
 
         indexes = [
             models.Index(
-                fields=["chart", "z_index"],
-                name="idx_drawing_chart_z",
+                fields=[
+                    "exchange",
+                    "symbol",
+                    "timeframe",
+                    "z_index",
+                ],
+                name="idx_drawing_market_z",
             ),
         ]
 
     def __str__(self) -> str:
         return (
-            f"{self.tool_type} | "
-            f"Chart: {self.chart_id}"
-        )
-
-    def update_geometry(self, geometry: dict) -> None:
-        if self.is_locked:
-            raise ValueError(
-                "Cannot update a locked drawing."
-            )
-
-        self.geometry = geometry
-        self.save(
-            update_fields=["geometry", "updated_at"]
-        )
-
-    def update_style(self, style: dict) -> None:
-        if self.is_locked:
-            raise ValueError(
-                "Cannot update a locked drawing."
-            )
-
-        self.style = style
-        self.save(
-            update_fields=["style", "updated_at"]
+            f"{self.tool_id} | "
+            f"{self.exchange} | "
+            f"{self.symbol} | "
+            f"{self.timeframe}"
         )

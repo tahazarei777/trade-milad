@@ -1,14 +1,16 @@
-﻿
-from uuid import UUID
+﻿from uuid import UUID
 
 from asgiref.sync import sync_to_async
 from django.db import transaction
 
-from app.application.ports.drawing_repository import DrawingRepository
+from app.application.ports.drawing_repository import (
+    DrawingRepository,
+)
+
 from app.domain.entities.drawing import (
     Drawing as DomainDrawing,
-    DrawingType,
 )
+
 from app.infrastructure.persistence.django_app.models.drawing import (
     Drawing as DrawingModel,
 )
@@ -32,8 +34,10 @@ class DjangoDrawingRepository(DrawingRepository):
             instance, _ = DrawingModel.objects.update_or_create(
                 id=drawing.id,
                 defaults={
-                    "chart_id": drawing.chart_id,
-                    "tool_type": drawing.tool_type.value,
+                    "exchange": drawing.exchange,
+                    "symbol": drawing.symbol,
+                    "timeframe": drawing.timeframe.value,
+                    "tool_id": drawing.tool_id,
                     "geometry": drawing.geometry,
                     "style": drawing.style,
                     "is_visible": drawing.is_visible,
@@ -65,21 +69,37 @@ class DjangoDrawingRepository(DrawingRepository):
 
         return self._to_domain(instance)
 
-    async def get_by_chart(
+    async def get_by_market(
         self,
-        chart_id: UUID,
+        *,
+        exchange: str,
+        symbol: str,
+        timeframe: str,
     ) -> list[DomainDrawing]:
-        return await self._get_by_chart_sync(chart_id)
+
+        return await self._get_by_market_sync(
+            exchange=exchange,
+            symbol=symbol,
+            timeframe=timeframe,
+        )
 
     @sync_to_async(thread_sensitive=True)
-    def _get_by_chart_sync(
+    def _get_by_market_sync(
         self,
-        chart_id: UUID,
+        *,
+        exchange: str,
+        symbol: str,
+        timeframe: str,
     ) -> list[DomainDrawing]:
 
         instances = DrawingModel.objects.filter(
-            chart_id=chart_id,
-        ).order_by("z_index", "created_at")
+            exchange=exchange.strip().lower(),
+            symbol=symbol.strip().upper().replace("_", "/"),
+            timeframe=timeframe,
+        ).order_by(
+            "z_index",
+            "created_at",
+        )
 
         return [
             self._to_domain(instance)
@@ -111,8 +131,10 @@ class DjangoDrawingRepository(DrawingRepository):
 
         return DomainDrawing(
             id=instance.id,
-            chart_id=instance.chart_id,
-            tool_type=DrawingType(instance.tool_type),
+            exchange=instance.exchange,
+            symbol=instance.symbol,
+            timeframe=instance.timeframe,
+            tool_id=instance.tool_id,
             geometry=instance.geometry,
             style=instance.style,
             is_visible=instance.is_visible,

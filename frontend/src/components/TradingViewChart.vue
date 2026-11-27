@@ -1,52 +1,43 @@
 <template>
-  <div ref="chartContainer" class="tv-chart-container"></div>
+  <div ref="chartEl" class="tv-chart-container"></div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
-import { createChart, ColorType, CrosshairMode } from 'lightweight-charts';
+import { createChart, ColorType, CrosshairMode, CandlestickSeries } from 'lightweight-charts';
 import type { IChartApi, ISeriesApi, CandlestickData, Time } from 'lightweight-charts';
 
-// پراپ‌ها: آرایه‌ای از کندل‌ها با ساختار { time, open, high, low, close }
-const props = defineProps<{
-  candles: CandlestickData<Time>[];
-}>();
-
-const chartContainer = ref<HTMLElement | null>(null);
+const props = defineProps<{ candles: CandlestickData<Time>[] }>();
+const chartEl = ref<HTMLElement | null>(null);
 let chart: IChartApi | null = null;
-let candlestickSeries: ISeriesApi<'Candlestick'> | null = null;
+let series: ISeriesApi<'Candlestick'> | null = null;
+let resizeObserver: ResizeObserver | null = null;
 
-const initChart = () => {
-  if (!chartContainer.value) return;
+const init = () => {
+  if (!chartEl.value) return;
 
-  // ایجاد چارت با تم تیرهٔ TradingView
-  chart = createChart(chartContainer.value, {
+  chart = createChart(chartEl.value, {
     layout: {
-      background: { type: ColorType.Solid, color: '#131722' }, // رنگ پس‌زمینهٔ TradingView
+      background: { type: ColorType.Solid, color: '#131722' },
       textColor: '#d1d4dc',
     },
     grid: {
       vertLines: { color: '#1e222d' },
       horzLines: { color: '#1e222d' },
     },
-    crosshair: {
-      mode: CrosshairMode.Normal,
-    },
-    rightPriceScale: {
-      borderColor: '#2a2e39',
-    },
+    crosshair: { mode: CrosshairMode.Normal },
+    rightPriceScale: { borderColor: '#2a2e39' },
     timeScale: {
       borderColor: '#2a2e39',
       timeVisible: true,
       secondsVisible: false,
     },
-    // ابعاد اولیه – بعداً به‌صورت واکنش‌گرا تنظیم می‌شود
-    width: chartContainer.value.clientWidth,
-    height: chartContainer.value.clientHeight || 500,
+    width: chartEl.value.clientWidth,
+    height: chartEl.value.clientHeight || 500,
   });
 
-  // افزودن سری کندل‌استیک
-  candlestickSeries = chart.addCandlestickSeries({
+  // ✅ API جدید v5
+  series = chart.addSeries(CandlestickSeries, {
     upColor: '#26a69a',
     downColor: '#ef5350',
     borderVisible: false,
@@ -54,43 +45,35 @@ const initChart = () => {
     wickDownColor: '#ef5350',
   });
 
-  // بارگذاری داده‌های اولیه
-  if (props.candles.length > 0) {
-    candlestickSeries.setData(props.candles);
-  }
+  if (props.candles.length) series.setData(props.candles);
 
-  // تنظیم واکنش‌گرایی ابعاد
-  const resizeObserver = new ResizeObserver(() => {
-    if (chart && chartContainer.value) {
+  resizeObserver = new ResizeObserver(() => {
+    if (chart && chartEl.value) {
       chart.applyOptions({
-        width: chartContainer.value.clientWidth,
-        height: chartContainer.value.clientHeight,
+        width: chartEl.value.clientWidth,
+        height: chartEl.value.clientHeight,
       });
     }
   });
-  resizeObserver.observe(chartContainer.value);
-
-  // پاک‌سازی هنگام unmount
-  onBeforeUnmount(() => {
-    resizeObserver.disconnect();
-    chart?.remove();
-    chart = null;
-    candlestickSeries = null;
-  });
+  resizeObserver.observe(chartEl.value);
 };
 
-// هر بار که آرایهٔ کندل‌ها تغییر کند، چارت را به‌روز کن
 watch(
   () => props.candles,
-  (newCandles) => {
-    if (candlestickSeries && newCandles.length > 0) {
-      candlestickSeries.setData(newCandles);
-    }
+  (val) => {
+    if (series && val.length) series.setData(val);
   },
   { deep: true }
 );
 
-onMounted(initChart);
+onMounted(init);
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  chart?.remove();
+  chart = null;
+  series = null;
+});
 </script>
 
 <style scoped>
