@@ -1,27 +1,28 @@
-import { defineConfig } from 'vite'
+import {defineConfig} from 'vite'
 import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
-  plugins: [vue()],
-  server: {
-    host: '0.0.0.0',
-    port: 5173,
-    strictPort: true,
-    proxy: {
-      '/api': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-      },
-      // FastAPI serves plugin frontend entry files from this prefix.
-      '/plugins': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-      },
-      '/ws': {
-        target: 'ws://localhost:8000',
-        ws: true,
-        changeOrigin: true,
-      },
+    plugins: [vue()],
+    server: {
+        host: '0.0.0.0',
+        port: 5173,
+        strictPort: true,
+        proxy: {
+            '/api': {
+                target: 'http://127.0.0.1:8000',
+                changeOrigin: true,
+            },
+
+            '/plugins': {
+                target: 'http://127.0.0.1:8000',
+                changeOrigin: true,
+            },
+
+            '/ws': {
+                target: 'ws://127.0.0.1:8000',
+                ws: true,
+                changeOrigin: true,
+            },
+        }
     },
-  },
 })
