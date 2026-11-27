@@ -25,7 +25,7 @@ export function attachPriceScaleControl(
         return inPaneY && cx >= r.right - w && cx <= r.right
     }
 
-    // زوم Y حول نشانگر
+
     function zoomY(clientY: number, deltaY: number): void {
         const range = ps().getVisibleRange()
         if (!range) return

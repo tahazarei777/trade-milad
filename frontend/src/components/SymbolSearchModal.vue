@@ -5,14 +5,14 @@
         <div class="modal-header">
           <div class="search-wrap">
             <span class="icon">🔍</span>
-            <input ref="inputEl" v-model="query" class="search-input" placeholder="جستجوی نماد…"
+            <input ref="inputEl" v-model="query" class="search-input" placeholder=" search symbol…"
                    @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)"
                    @keydown.enter.prevent="choose()" @keydown.esc="close"/>
           </div>
           <button class="close-btn" @click="close">✕</button>
         </div>
         <div class="modal-body">
-          <div v-if="market.symbolsLoading" class="state">در حال بارگذاری…</div>
+          <div v-if="market.symbolsLoading" class="state">loading…</div>
           <div v-else-if="market.symbolsError" class="state error">{{ market.symbolsError }}</div>
           <template v-else>
             <div v-for="(s, i) in filtered" :key="s" class="row" :class="{ active: i === index }"
@@ -20,10 +20,10 @@
               <span class="sym">{{ s }}</span>
               <span class="meta"><span class="tag">Crypto</span><span class="ex">{{ market.exchange }}</span></span>
             </div>
-            <div v-if="filtered.length === 0" class="state">نمادی یافت نشد</div>
+            <div v-if="filtered.length === 0" class="state">Not Found</div>
           </template>
         </div>
-        <div class="modal-footer">{{ filtered.length }} نماد</div>
+        <div class="modal-footer">{{ filtered.length }} symbol</div>
       </div>
 
     </div>

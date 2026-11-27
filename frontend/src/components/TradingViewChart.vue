@@ -6,7 +6,7 @@
       @click="toggleFreePan"
       :title="freePan ? 'حالت آزاد روشن (درگ = X و Y)' : 'حالت خودکار'"
     >
-      {{ freePan ? '🔓 آزاد' : '🔒 خودکار' }}
+      {{ freePan ? '🔓 free' : '🔒 auto' }}
     </button>
   </div>
 </template>

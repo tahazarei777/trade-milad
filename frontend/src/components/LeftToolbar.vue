@@ -1,6 +1,6 @@
 <template>
   <div class="left-toolbar" aria-label="Plugin toolbar">
-    <button class="tool-btn" title="نشانگر" aria-label="Pointer">🖱️</button>
+    <button class="tool-btn" title="cursur" aria-label="Pointer">🖱️</button>
     <div class="divider"></div>
 
     <button
