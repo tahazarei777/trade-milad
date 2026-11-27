@@ -1,0 +1,28 @@
+export interface Candle {
+  time: number
+  open: number
+  high: number
+  low: number
+  close: number
+  volume: number
+  is_closed: boolean
+}
+
+export interface CandleListResponse {
+  exchange: string
+  symbol: string
+  timeframe: string
+  candles: Candle[]
+}
+
+export interface SyncRequest {
+  exchange: string
+  symbol: string
+  timeframe: string
+  max_candles: number
+}
+
+export interface SyncResponse {
+  loaded: number
+  last_candle_time: number | null
+}
