@@ -6,6 +6,19 @@ import { type MarketConnectionStatus, MarketWebSocketClient } from '../services/
 
 const MAX_HISTORY_PAGE_SIZE = 2000
 
+const FIXED_TIMEFRAME_MS: Record<string, number> = {
+  '1m': 60_000,
+  '5m': 300_000,
+  '15m': 900_000,
+  '30m': 1_800_000,
+  '1h': 3_600_000,
+  '4h': 14_400_000,
+  '8h': 28_800_000,
+  '12h': 43_200_000,
+  '1d': 86_400_000,
+  '1w': 604_800_000,
+}
+
 function extractError(error: unknown): string {
   const err = error as { response?: { data?: { detail?: string } }; message?: string }
   return err.response?.data?.detail ?? err.message ?? String(error)
@@ -32,6 +45,71 @@ function mergeCandles(historical: Candle[], current: Candle[]): Candle[] {
   return Array.from(merged.values()).sort((a, b) => a.time - b.time)
 }
 
+/**
+ * Candle.time is Unix seconds; MarketPrice.timestamp is Unix milliseconds.
+ * Calendar intervals are calculated in UTC to match the backend's candle times.
+ */
+function getCandleRangeMs(
+  candle: Candle,
+  currentTimeframe: string,
+): { start: number; end: number } | null {
+  const start = candle.time * 1000
+  if (!Number.isFinite(start) || start <= 0) return null
+
+  const fixedDuration = FIXED_TIMEFRAME_MS[currentTimeframe]
+  if (fixedDuration) {
+    return { start, end: start + fixedDuration }
+  }
+
+  const date = new Date(start)
+  if (currentTimeframe === '1M') {
+    return {
+      start,
+      end: Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1),
+    }
+  }
+  if (currentTimeframe === '1y') {
+    return {
+      start,
+      end: Date.UTC(date.getUTCFullYear() + 1, 0, 1),
+    }
+  }
+
+  return null
+}
+
+/**
+ * Apply an exchange tick to the active candle without changing its open or volume.
+ * The exchange's tick volume is a rolling market statistic, not candle volume.
+ */
+function applyLivePriceToCandle(
+  candle: Candle,
+  price: MarketPrice | null,
+  currentTimeframe: string,
+): Candle {
+  if (!price || candle.is_closed) return candle
+
+  const range = getCandleRangeMs(candle, currentTimeframe)
+  if (!range || price.timestamp < range.start || price.timestamp >= range.end) {
+    return candle
+  }
+
+  const high = Math.max(candle.high, candle.open, price.price)
+  const low = Math.min(candle.low, candle.open, price.price)
+  const close = price.price
+
+  if (high === candle.high && low === candle.low && close === candle.close) {
+    return candle
+  }
+
+  return {
+    ...candle,
+    high,
+    low,
+    close,
+  }
+}
+
 export const useMarketStore = defineStore('market', () => {
   const exchange = ref('lbank')
   const symbol = ref('BTC/USDT')
@@ -42,6 +120,8 @@ export const useMarketStore = defineStore('market', () => {
   const limit = ref(1000)
   const candles = shallowRef<Candle[]>([])
   const livePrice = shallowRef<MarketPrice | null>(null)
+  // Changes when we mutate the existing candle array in place for fast chart updates.
+  const candleRevision = ref(0)
   const loading = ref(false)
   const syncing = ref(false)
   const historyLoading = ref(false)
@@ -58,6 +138,11 @@ export const useMarketStore = defineStore('market', () => {
   let websocketClient: MarketWebSocketClient | null = null
   let loadRequestId = 0
 
+  function notifyInPlaceCandleChange(): void {
+    candleRevision.value += 1
+    triggerRef(candles)
+  }
+
   function getParams() {
     return {
       exchange: exchange.value,
@@ -67,7 +152,12 @@ export const useMarketStore = defineStore('market', () => {
     }
   }
 
-  function upsertCandle(candle: Candle): void {
+  function upsertCandle(incomingCandle: Candle): void {
+    const candle = applyLivePriceToCandle(
+      incomingCandle,
+      livePrice.value,
+      timeframe.value,
+    )
     const current = candles.value
     const lastIndex = current.length - 1
     const last = current[lastIndex]
@@ -77,15 +167,17 @@ export const useMarketStore = defineStore('market', () => {
       source.value = 'lbank'
       return
     }
+
     if (candle.time === last.time) {
       current[lastIndex] = candle
-      triggerRef(candles)
+      notifyInPlaceCandleChange()
       source.value = 'lbank'
       return
     }
+
     if (candle.time > last.time) {
       current.push(candle)
-      triggerRef(candles)
+      notifyInPlaceCandleChange()
       source.value = 'lbank'
       return
     }
@@ -105,6 +197,7 @@ export const useMarketStore = defineStore('market', () => {
       if (middleTime < candle.time) low = middle + 1
       else high = middle - 1
     }
+
     const updated = [...current]
     updated.splice(low, 0, candle)
     candles.value = updated
@@ -119,9 +212,24 @@ export const useMarketStore = defineStore('market', () => {
     if (!Number.isFinite(price.price) || price.price <= 0) return
     if (!Number.isFinite(price.timestamp) || price.timestamp <= 0) return
 
-    const current = livePrice.value
-    if (current && price.timestamp < current.timestamp) return
+    const currentPrice = livePrice.value
+    if (currentPrice && price.timestamp < currentPrice.timestamp) return
     livePrice.value = price
+
+    const currentCandles = candles.value
+    const lastIndex = currentCandles.length - 1
+    const lastCandle = currentCandles[lastIndex]
+    if (!lastCandle) return
+
+    const updatedCandle = applyLivePriceToCandle(
+      lastCandle,
+      price,
+      timeframe.value,
+    )
+    if (updatedCandle === lastCandle) return
+
+    currentCandles[lastIndex] = updatedCandle
+    notifyInPlaceCandleChange()
   }
 
   async function loadSymbols(): Promise<void> {
@@ -301,6 +409,7 @@ export const useMarketStore = defineStore('market', () => {
     limit,
     candles,
     livePrice,
+    candleRevision,
     loading,
     syncing,
     error,

@@ -33,6 +33,7 @@ import { attachPriceScaleControl } from '../chart/interactions/priceScaleControl
 
 interface Props {
   candles: Candle[]
+  candleRevision: number
   livePrice: number | null
   historyLoading: boolean
   historyExhausted: boolean
@@ -90,8 +91,7 @@ function isSameCandle(first: Candle, second: Candle): boolean {
 function updateLivePriceLine(): void {
   if (!series) return
 
-  // Prefer the exchange's tick.latest. Until the first tick arrives,
-  // use the most recent kbar close as a temporary fallback marker.
+  // Prefer the exchange tick; until the first tick arrives, show the latest kbar close.
   const isLivePrice = (
     typeof props.livePrice === 'number' &&
     Number.isFinite(props.livePrice) &&
@@ -123,7 +123,6 @@ function updateLivePriceLine(): void {
   if (!livePriceLine) {
     livePriceLine = series.createPriceLine(options)
   } else {
-    // Updating IPriceLine avoids removing/recreating the label on every tick.
     livePriceLine.applyOptions(options)
   }
 }
@@ -148,6 +147,8 @@ function renderCandles(nextCandles: Candle[]): void {
     return
   }
 
+  // The store keeps the array identity stable for ticks. In that case update only
+  // the last bar, avoiding a full setData() of the complete history on every tick.
   if (renderedSource === nextCandles) {
     if (nextCandles.length > renderedLength) {
       for (let index = renderedLength; index < nextCandles.length; index++) {
@@ -256,8 +257,7 @@ function initializeChart(): void {
     borderVisible: false,
     wickUpColor: '#26a69a',
     wickDownColor: '#ef5350',
-    // Disable the candle-close marker; the separate LIVE price line owns
-    // the right-axis label so it can follow tick.latest between kbar updates.
+    // The separate LIVE line owns the right-axis price label.
     lastValueVisible: false,
     priceLineVisible: false,
   })
@@ -292,6 +292,7 @@ function toggleFreePan(): void {
 defineExpose({ resetView, scrollToLatest, toggleFreePan })
 
 watch(() => props.candles, candles => renderCandles(candles), { flush: 'post' })
+watch(() => props.candleRevision, () => renderCandles(props.candles), { flush: 'post' })
 watch(() => props.livePrice, () => updateLivePriceLine(), { flush: 'sync' })
 
 onMounted(initializeChart)

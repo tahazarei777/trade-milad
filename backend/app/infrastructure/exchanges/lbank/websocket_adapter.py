@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any, TypeAlias
@@ -46,8 +47,8 @@ class LBankWebSocketAdapter:
         self,
         url: str | None = None,
         urls: list[str] | None = None,
-        receive_timeout: float = 30.0,
-        pong_timeout: float = 10.0,
+        receive_timeout: float = 45.0,
+        pong_timeout: float = 25.0,
         reconnect_initial: float = 1.0,
         reconnect_max: float = 20.0,
         open_timeout: float = 20.0,
@@ -129,6 +130,8 @@ class LBankWebSocketAdapter:
                 connect_kwargs: dict[str, Any] = {
                     "open_timeout": self.open_timeout,
                     "close_timeout": 3,
+                    # LBank V2 uses JSON application-level ping/pong messages.
+                    # We handle those below instead of relying only on RFC6455 pings.
                     "ping_interval": None,
                     "max_size": 1024 * 1024,
                     "max_queue": 64,
@@ -145,6 +148,7 @@ class LBankWebSocketAdapter:
 
                     for subscription in subscriptions:
                         await connection.send(json.dumps(subscription))
+
                     logger.info(
                         "Subscribed to LBank kbar and tick: %s %s",
                         symbol,
@@ -153,12 +157,17 @@ class LBankWebSocketAdapter:
 
                     while True:
                         raw_message = await self._receive(connection)
+                        if raw_message is None:
+                            # A heartbeat ping/pong was consumed by _receive.
+                            continue
+
                         payload = self._decode(raw_message)
                         if payload is None:
                             continue
 
                         action = payload.get("action")
                         if action == "ping":
+                            # Defensive fallback; _receive normally handles server pings.
                             ping_value = payload.get("ping")
                             if ping_value is not None:
                                 await connection.send(
@@ -225,9 +234,20 @@ class LBankWebSocketAdapter:
             except asyncio.CancelledError:
                 logger.info("LBank stream cancelled: %s %s", symbol, timeframe.value)
                 raise
+            except LBankWebSocketError as exc:
+                # A missed heartbeat is normally a transient network/remote issue.
+                # Avoid printing a full traceback for this expected reconnect path.
+                logger.warning(
+                    "LBank heartbeat lost (%s): %s %s — %s",
+                    url,
+                    symbol,
+                    timeframe.value,
+                    exc,
+                )
+                self._url_index += 1
             except (TimeoutError, OSError, WebSocketException) as exc:
                 logger.warning(
-                    "LBank WS connect failed (%s): %s %s — %s",
+                    "LBank WS connection failed (%s): %s %s — %s",
                     url,
                     symbol,
                     timeframe.value,
@@ -236,7 +256,9 @@ class LBankWebSocketAdapter:
                 self._url_index += 1
             except Exception:
                 logger.exception(
-                    "LBank WebSocket disconnected: %s %s", symbol, timeframe.value
+                    "Unexpected LBank WebSocket error: %s %s",
+                    symbol,
+                    timeframe.value,
                 )
                 self._url_index += 1
 
@@ -253,21 +275,81 @@ class LBankWebSocketAdapter:
             logger.info("Reconnecting to LBank in %.1f seconds", delay)
             await asyncio.sleep(delay)
 
-    async def _receive(self, connection: Any) -> str | bytes:
+    async def _receive(self, connection: Any) -> str | bytes | None:
+        """Receive one market message and correctly handle LBank JSON heartbeat.
+
+        Returns None when a ping/pong control message was consumed. A client ping
+        uses a unique token and accepts only the matching pong. Market data received
+        while waiting for that pong is returned immediately: valid market traffic
+        itself proves that the connection is alive.
+        """
         try:
-            return await asyncio.wait_for(
+            raw_message = await asyncio.wait_for(
                 connection.recv(), timeout=self.receive_timeout
             )
         except asyncio.TimeoutError:
+            ping_token = uuid.uuid4().hex
             await connection.send(
-                json.dumps({"action": "ping", "ping": "trade-heartbeat"})
+                json.dumps({"action": "ping", "ping": ping_token})
             )
-            try:
-                return await asyncio.wait_for(
-                    connection.recv(), timeout=self.pong_timeout
+            logger.debug("Sent LBank application heartbeat ping: %s", ping_token)
+
+            deadline = asyncio.get_running_loop().time() + self.pong_timeout
+            while True:
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    raise LBankWebSocketError(
+                        f"No matching pong received within {self.pong_timeout:.1f}s"
+                    )
+
+                try:
+                    raw_message = await asyncio.wait_for(
+                        connection.recv(), timeout=remaining
+                    )
+                except asyncio.TimeoutError as exc:
+                    raise LBankWebSocketError(
+                        f"No matching pong received within {self.pong_timeout:.1f}s"
+                    ) from exc
+
+                payload = self._decode(raw_message)
+                if payload is None:
+                    # Ignore malformed frames while waiting for the heartbeat.
+                    continue
+
+                action = payload.get("action")
+                if action == "ping":
+                    server_token = payload.get("ping")
+                    if server_token is not None:
+                        await connection.send(
+                            json.dumps({"action": "pong", "pong": server_token})
+                        )
+                    continue
+
+                if action == "pong":
+                    if str(payload.get("pong", "")) == ping_token:
+                        logger.debug("Received matching LBank heartbeat pong")
+                        return None
+                    logger.debug("Ignoring unmatched LBank heartbeat pong")
+                    continue
+
+                # Do not discard a real tick/kbar received while awaiting a pong.
+                return raw_message
+
+        payload = self._decode(raw_message)
+        if payload is not None and payload.get("action") == "ping":
+            server_token = payload.get("ping")
+            if server_token is not None:
+                await connection.send(
+                    json.dumps({"action": "pong", "pong": server_token})
                 )
-            except asyncio.TimeoutError as exc:
-                raise LBankWebSocketError("LBank heartbeat timeout") from exc
+                logger.debug("Replied to LBank server heartbeat ping")
+            return None
+
+        if payload is not None and payload.get("action") == "pong":
+            # A delayed pong is harmless; the heartbeat exchange has completed.
+            return None
+
+        return raw_message
 
     @staticmethod
     def _decode(raw_message: str | bytes) -> dict[str, Any] | None:

@@ -5,6 +5,7 @@
         :key="chartKey"
         ref="chartRef"
         :candles="market.candles"
+        :candle-revision="market.candleRevision"
         :live-price="market.livePrice?.price ?? null"
         :history-loading="market.historyLoading"
         :history-exhausted="market.historyExhausted"
@@ -139,6 +140,5 @@ onBeforeUnmount(() => {
 .history-error {
   color: #ffb4b4;
   background: #3b1d25;
-  border: 1px solid #71313d;
 }
 </style>
