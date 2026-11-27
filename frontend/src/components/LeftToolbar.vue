@@ -27,7 +27,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { tools, loadPlugins, type LoadedTool, type PluginContext } from '../plugins/plugin_loader'
 import { useChartContextStore } from '../stores/chart_context_store'
 import { useMarketStore } from '../stores/market_store'
-import type { Candle } from '../types'
 
 const ctxStore = useChartContextStore()
 const market = useMarketStore()

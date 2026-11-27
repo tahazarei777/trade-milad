@@ -2,42 +2,31 @@
   <div class="chart-view">
     <div class="chart-wrapper">
       <TradingViewChart
-          :key="chartKey"
-          ref="chartRef"
-          :candles="market.candles"
-          :history-loading="market.historyLoading"
-          :history-exhausted="market.historyExhausted"
-          @near-history-start="loadOlderCandles"
+        :key="chartKey"
+        ref="chartRef"
+        :candles="market.candles"
+        :history-loading="market.historyLoading"
+        :history-exhausted="market.historyExhausted"
+        @near-history-start="loadOlderCandles"
       />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import {computed, onBeforeUnmount, onMounted, ref, watch,} from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import TradingViewChart from '../components/TradingViewChart.vue'
-import {useMarketStore} from '../stores/market_store'
+import { useMarketStore } from '../stores/market_store'
 
 const market = useMarketStore()
 
-const chartRef = ref<
-    InstanceType<typeof TradingViewChart> | null
->(null)
+const chartRef = ref<InstanceType<typeof TradingViewChart> | null>(null)
 
 const chartKey = computed(
-    () =>
-        `${market.exchange}:${market.symbol}:${market.timeframe}`,
+  () => `${market.exchange}:${market.symbol}:${market.timeframe}`,
 )
 
 let isUnmounted = false
-
-async function loadCurrentMarket(): Promise<void> {
-  await market.load()
-
-  if (!isUnmounted) {
-    market.startLive()
-  }
-}
 
 async function initialize(): Promise<void> {
   await Promise.all([
@@ -48,32 +37,6 @@ async function initialize(): Promise<void> {
   if (!isUnmounted) {
     market.startLive()
   }
-}
-
-async function onSymbolChange(symbol: string): Promise<void> {
-  if (!symbol || symbol === market.symbol) {
-    return
-  }
-
-  market.symbol = symbol
-
-  await loadCurrentMarket()
-}
-
-async function onTimeframeChange(
-    timeframe: string,
-): Promise<void> {
-  if (!timeframe || timeframe === market.timeframe) {
-    return
-  }
-
-  market.timeframe = timeframe
-
-  await loadCurrentMarket()
-}
-
-function syncMarket(): void {
-  void market.sync()
 }
 
 function loadOlderCandles(): void {
@@ -92,11 +55,18 @@ function goToLatest(): void {
   chartRef.value?.scrollToLatest()
 }
 
+// Expose these methods to App.vue, which handles TopNavbar events.
+defineExpose({ resetChart, goToLatest })
+
 watch(() => [market.symbol, market.timeframe], async () => {
   market.stopLive()
   await market.load()
-  if (!isUnmounted) market.startLive()
+
+  if (!isUnmounted) {
+    market.startLive()
+  }
 })
+
 onMounted(() => {
   void initialize()
 })
@@ -112,31 +82,17 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   width: 100%;
-  flex: 1; /* تغییر از height: 100vh به flex: 1 */
+  flex: 1;
   min-height: 0;
   overflow: hidden;
   background: var(--tv-bg-primary);
 }
 
-.chart-view {
-  display: flex;
-  flex-direction: column;
-
-  width: 100%;
-  height: 100vh;
-  min-height: 0;
-
-  overflow: hidden;
-  background: #131722;
-}
-
 .chart-wrapper {
   position: relative;
-
   flex: 1;
   min-height: 0;
   width: 100%;
-
   overflow: hidden;
 }
 
@@ -145,12 +101,9 @@ onBeforeUnmount(() => {
   top: 15px;
   left: 50%;
   z-index: 10;
-
   transform: translateX(-50%);
-
   max-width: calc(100% - 30px);
   padding: 10px 16px;
-
   border-radius: 5px;
   font-size: 13px;
   text-align: center;
@@ -172,15 +125,12 @@ onBeforeUnmount(() => {
   top: 15px;
   right: 15px;
   z-index: 10;
-
   max-width: 350px;
   padding: 8px 12px;
-
   color: #ffb4b4;
   background: #3b1d25;
   border: 1px solid #71313d;
   border-radius: 4px;
-
   font-size: 12px;
 }
 
@@ -190,9 +140,7 @@ onBeforeUnmount(() => {
   bottom: 15px;
   left: 50%;
   z-index: 10;
-
   transform: translateX(-50%);
-
   padding: 7px 12px;
   border-radius: 4px;
   font-size: 12px;

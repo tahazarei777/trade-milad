@@ -8,10 +8,10 @@
       </div>
       <div class="timeframe-selector">
         <button
-            v-for="tf in timeframes"
-            :key="tf"
-            :class="{ active: market.timeframe === tf }"
-            @click="market.timeframe = tf"
+          v-for="tf in timeframes"
+          :key="tf"
+          :class="{ active: market.timeframe === tf }"
+          @click="market.timeframe = tf"
         >
           {{ tf }}
         </button>
@@ -23,22 +23,23 @@
       <button class="nav-btn icon-btn" title="تنظیمات">⚙️</button>
     </div>
   </div>
-  <SymbolSearchModal v-model:open="searchOpen" @select="onSelect"/>
+  <SymbolSearchModal v-model:open="searchOpen" @select="onSelect" />
 </template>
 
 <script setup lang="ts">
-import {useMarketStore} from '../stores/market_store'
+import { ref } from 'vue'
+import { useMarketStore } from '../stores/market_store'
 import SymbolSearchModal from './SymbolSearchModal.vue'
-import {ref} from "vue";
 
 const searchOpen = ref(false)
+const market = useMarketStore()
 
-function onSelect(s: string) {
-  market.symbol = s
+function onSelect(symbol: string): void {
+  market.symbol = symbol
 }
 
-const market = useMarketStore()
-const timeframes = ['1m', '5m', '15m', '1h', '4h', '1D']
+// Use the exact timeframe identifiers accepted by the backend.
+const timeframes = ['1m', '5m', '15m', '1h', '4h', '1d']
 
 defineEmits<{
   (e: 'reset'): void
@@ -58,7 +59,8 @@ defineEmits<{
   flex-shrink: 0;
 }
 
-.nav-left, .nav-right {
+.nav-left,
+.nav-right {
   display: flex;
   align-items: center;
   gap: 16px;
