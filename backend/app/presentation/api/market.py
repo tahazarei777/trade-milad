@@ -1,11 +1,11 @@
+
 import logging
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query
 
 from app.domain.value_objects.timeframe import Timeframe
-from app.infrastructure.exchanges.lbank.mappers import (
-    normalize_symbol,
-)
+from app.infrastructure.exchanges.lbank.mappers import normalize_symbol
 from app.infrastructure.exchanges.lbank.rest_adapter import (
     LBankRestAdapter,
     LBankRestError,
@@ -16,7 +16,6 @@ from app.presentation.schemas.candle import (
     SyncRequest,
     SyncResponse,
 )
-
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +31,7 @@ async def _fetch_from_lbank(
     symbol: str,
     timeframe: str,
     limit: int,
+    end_time: datetime | None = None,
 ) -> CandleListResponse:
 
     normalized_exchange = exchange.strip().lower()
@@ -58,6 +58,7 @@ async def _fetch_from_lbank(
                 symbol=normalized_symbol,
                 timeframe=tf,
                 limit=limit,
+                end_time=end_time,
             )
 
     except LBankRestError as exc:
@@ -69,9 +70,7 @@ async def _fetch_from_lbank(
         ) from exc
 
     except Exception as exc:
-        logger.exception(
-            "Unexpected historical market error"
-        )
+        logger.exception("Unexpected historical market error")
 
         raise HTTPException(
             status_code=500,
@@ -104,17 +103,53 @@ async def get_candles(
     timeframe: str = Query("1m", min_length=1),
     limit: int = Query(1000, ge=1, le=10000),
 ) -> CandleListResponse:
-    """
-    Fetch historical candles directly from LBank REST.
-
-    No database or Redis persistence is used.
-    """
 
     return await _fetch_from_lbank(
         exchange=exchange,
         symbol=symbol,
         timeframe=timeframe,
         limit=limit,
+    )
+
+
+@router.get(
+    "/candles/before",
+    response_model=CandleListResponse,
+)
+async def get_candles_before(
+    exchange: str = Query("lbank", min_length=1),
+    symbol: str = Query("BTC/USDT", min_length=3),
+    timeframe: str = Query("1m", min_length=1),
+    before: int = Query(..., ge=1),
+    limit: int = Query(1000, ge=1, le=2000),
+) -> CandleListResponse:
+    """
+    Return historical candles strictly older than `before`.
+
+    `before` is a Unix timestamp in seconds.
+    No database persistence is used.
+    """
+
+    try:
+        # Exclusive boundary: do not return the candle
+        # whose opening time equals `before`.
+        end_time = datetime.fromtimestamp(
+            before - 1,
+            tz=timezone.utc,
+        )
+
+    except (ValueError, OverflowError, OSError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid before timestamp",
+        ) from exc
+
+    return await _fetch_from_lbank(
+        exchange=exchange,
+        symbol=symbol,
+        timeframe=timeframe,
+        limit=limit,
+        end_time=end_time,
     )
 
 
@@ -125,12 +160,6 @@ async def get_candles(
 async def sync_candles(
     payload: SyncRequest,
 ) -> SyncResponse:
-    """
-    Compatibility endpoint.
-
-    It fetches historical candles from LBank but does not
-    write anything to PostgreSQL.
-    """
 
     result = await _fetch_from_lbank(
         exchange=payload.exchange,
@@ -153,9 +182,6 @@ async def sync_candles(
 
 @router.get("/debug/lbank")
 async def debug_lbank() -> dict:
-    """
-    Test direct public LBank REST connectivity.
-    """
 
     try:
         result = await _fetch_from_lbank(
@@ -190,12 +216,6 @@ async def debug_lbank() -> dict:
 
 @router.get("/debug/db")
 async def debug_db() -> dict:
-    """
-    Informational endpoint.
-
-    Market candle persistence has been disabled.
-    """
-
     return {
         "ok": True,
         "storage": "disabled",

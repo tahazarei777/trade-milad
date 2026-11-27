@@ -1,3 +1,4 @@
+
 import axios from 'axios'
 
 import type {
@@ -16,15 +17,33 @@ export interface FetchCandlesParams {
   limit: number
 }
 
+export interface FetchOlderCandlesParams
+  extends FetchCandlesParams {
+  before: number
+}
+
 /**
- * Fetch historical candles directly from LBank.
- * No database is used by this service.
+ * Fetch the latest historical candles.
  */
 export async function fetchCandles(
   params: FetchCandlesParams,
 ): Promise<CandleListResponse> {
   const { data } = await api.get<CandleListResponse>(
     '/market/candles',
+    { params },
+  )
+
+  return data
+}
+
+/**
+ * Fetch candles strictly older than the given timestamp.
+ */
+export async function fetchOlderCandles(
+  params: FetchOlderCandlesParams,
+): Promise<CandleListResponse> {
+  const { data } = await api.get<CandleListResponse>(
+    '/market/candles/before',
     { params },
   )
 
