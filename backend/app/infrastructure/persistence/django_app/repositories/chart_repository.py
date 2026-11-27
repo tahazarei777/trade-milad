@@ -7,7 +7,7 @@ from django.db import transaction
 from app.application.ports.chart_repository import ChartRepository
 from app.domain.entities.chart import Chart as DomainChart
 from app.domain.value_objects.timeframe import Timeframe
-from app.infrastructure.persistence.django_app.models.chart import (
+from app.infrastructure.persistence.django_app.models.chart.candle import (
     Chart as ChartModel,
 )
 

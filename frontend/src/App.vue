@@ -19,7 +19,30 @@ import LeftToolbar from './components/LeftToolbar.vue'
 import ChartView from './views/ChartView.vue'
 import RightSidebar from './components/RightSidebar.vue'
 import PluginNotificationHost from './components/PluginNotificationHost.vue'
+import { watch } from 'vue'
+import { useMarketStore } from './stores/market_store'
 
+const market = useMarketStore()
+
+const priceFormatter = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 8,
+})
+
+watch(
+  () => [
+    market.symbol,
+    market.livePrice?.price,
+  ],
+  ([symbol, price]) => {
+    if (typeof price === 'number' && Number.isFinite(price)) {
+      document.title =
+        `${symbol} ${priceFormatter.format(price)} | TradeMilad`
+    } else {
+      document.title = `${symbol} | TradeMilad`
+    }
+  },
+  { immediate: true },
+)
 const chartRef = ref<InstanceType<typeof ChartView> | null>(null)
 </script>
 

@@ -1,0 +1,10 @@
+{
+  "id": "drawing-tools",
+  "title": "ابزارهای رسم",
+  "description": "۱۵ ابزار رسم و اندازه‌گیری روی نمودار",
+  "icon": "✏️",
+  "version": "1.0.0",
+  "kind": "tool",
+  "activation_mode": "persistent",
+  "placement": "left-toolbar"
+}

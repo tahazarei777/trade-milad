@@ -87,6 +87,9 @@ function isSameCandle(first: Candle, second: Candle): boolean {
     first.close === second.close
   )
 }
+const UP_COLOR = '#26a69a'
+const DOWN_COLOR = '#ef5350'
+const CLOSE_COLOR = '#787B86' // وقتی هنوز tick نرسیده (فقط CLOSE)
 
 function updateLivePriceLine(): void {
   if (!series) return
@@ -97,6 +100,7 @@ function updateLivePriceLine(): void {
     Number.isFinite(props.livePrice) &&
     props.livePrice > 0
   )
+  const lastCandle = props.candles[props.candles.length - 1] ?? null
   const fallbackClose = props.candles[props.candles.length - 1]?.close ?? null
   const price = isLivePrice ? props.livePrice : fallbackClose
 
@@ -107,15 +111,18 @@ function updateLivePriceLine(): void {
     }
     return
   }
+  const isBullish =   lastCandle ? lastCandle.close >= lastCandle.open : true
+  const candleColor = isBullish ? UP_COLOR: DOWN_COLOR
+  const labelColor = isLivePrice? candleColor: CLOSE_COLOR
 
   const options = {
     price,
-    color: isLivePrice ? '#2962FF' : '#787B86',
+    color:labelColor,
     lineWidth: 1 as const,
     lineStyle: LineStyle.Dotted,
     lineVisible: true,
     axisLabelVisible: true,
-    axisLabelColor: isLivePrice ? '#2962FF' : '#787B86',
+    axisLabelColor: labelColor,
     axisLabelTextColor: '#FFFFFF',
     title: isLivePrice ? 'LIVE' : 'CLOSE',
   }
