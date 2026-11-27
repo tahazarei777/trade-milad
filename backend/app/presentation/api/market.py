@@ -1,8 +1,5 @@
-
 import logging
 from datetime import datetime, timezone
-
-from fastapi import APIRouter, HTTPException, Query
 
 from app.domain.value_objects.timeframe import Timeframe
 from app.infrastructure.exchanges.lbank.mappers import normalize_symbol
@@ -16,6 +13,7 @@ from app.presentation.schemas.candle import (
     SyncRequest,
     SyncResponse,
 )
+from fastapi import APIRouter, HTTPException, Query
 
 logger = logging.getLogger(__name__)
 
@@ -26,14 +24,13 @@ router = APIRouter(
 
 
 async def _fetch_from_lbank(
-    *,
-    exchange: str,
-    symbol: str,
-    timeframe: str,
-    limit: int,
-    end_time: datetime | None = None,
+        *,
+        exchange: str,
+        symbol: str,
+        timeframe: str,
+        limit: int,
+        end_time: datetime | None = None,
 ) -> CandleListResponse:
-
     normalized_exchange = exchange.strip().lower()
 
     if normalized_exchange != "lbank":
@@ -88,6 +85,36 @@ async def _fetch_from_lbank(
     )
 
 
+@router.get("/symbols")
+async def get_symbols(
+        exchange: str = Query("lbank", min_length=1),
+) -> dict:
+    normalized_exchange = exchange.strip().lower()
+
+    if normalized_exchange != "lbank":
+        raise HTTPException(
+            status_code=400,
+            detail="Only LBank exchange is supported",
+        )
+
+    try:
+        async with LBankRestAdapter() as adapter:
+            symbols = await adapter.fetch_symbols()
+
+    except LBankRestError as exc:
+        logger.exception("LBank symbols request failed")
+
+        raise HTTPException(
+            status_code=502,
+            detail=f"LBank error: {exc}",
+        ) from exc
+
+    return {
+        "exchange": normalized_exchange,
+        "symbols": symbols,
+    }
+
+
 @router.get(
     "/candles",
     response_model=CandleListResponse,
@@ -98,12 +125,11 @@ async def _fetch_from_lbank(
     include_in_schema=False,
 )
 async def get_candles(
-    exchange: str = Query("lbank", min_length=1),
-    symbol: str = Query("BTC/USDT", min_length=3),
-    timeframe: str = Query("1m", min_length=1),
-    limit: int = Query(1000, ge=1, le=10000),
+        exchange: str = Query("lbank", min_length=1),
+        symbol: str = Query("BTC/USDT", min_length=3),
+        timeframe: str = Query("1m", min_length=1),
+        limit: int = Query(1000, ge=1, le=10000),
 ) -> CandleListResponse:
-
     return await _fetch_from_lbank(
         exchange=exchange,
         symbol=symbol,
@@ -117,11 +143,11 @@ async def get_candles(
     response_model=CandleListResponse,
 )
 async def get_candles_before(
-    exchange: str = Query("lbank", min_length=1),
-    symbol: str = Query("BTC/USDT", min_length=3),
-    timeframe: str = Query("1m", min_length=1),
-    before: int = Query(..., ge=1),
-    limit: int = Query(1000, ge=1, le=2000),
+        exchange: str = Query("lbank", min_length=1),
+        symbol: str = Query("BTC/USDT", min_length=3),
+        timeframe: str = Query("1m", min_length=1),
+        before: int = Query(..., ge=1),
+        limit: int = Query(1000, ge=1, le=2000),
 ) -> CandleListResponse:
     """
     Return historical candles strictly older than `before`.
@@ -158,9 +184,8 @@ async def get_candles_before(
     response_model=SyncResponse,
 )
 async def sync_candles(
-    payload: SyncRequest,
+        payload: SyncRequest,
 ) -> SyncResponse:
-
     result = await _fetch_from_lbank(
         exchange=payload.exchange,
         symbol=payload.symbol,
@@ -182,7 +207,6 @@ async def sync_candles(
 
 @router.get("/debug/lbank")
 async def debug_lbank() -> dict:
-
     try:
         result = await _fetch_from_lbank(
             exchange="lbank",

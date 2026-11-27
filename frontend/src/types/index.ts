@@ -26,3 +26,8 @@ export interface SyncResponse {
   loaded: number
   last_candle_time: number | null
 }
+
+export interface SymbolsListResponse {
+  exchange: string
+  symbols: string[]
+}

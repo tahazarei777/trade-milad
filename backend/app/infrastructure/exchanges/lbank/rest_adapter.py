@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
@@ -7,7 +7,10 @@ from app.application.dto.historical_candle_page import (
     HistoricalCandlePage,
 )
 from app.domain.entities.candle import Candle
-from app.domain.value_objects.timeframe import Timeframe
+from app.domain.value_objects.timeframe import (
+    Timeframe,
+    shift_timeframe_time,
+)
 from app.infrastructure.exchanges.lbank.mappers import (
     LBankMappingError,
     get_rest_timeframe,
@@ -36,7 +39,7 @@ class LBankPaginationError(LBankRestError):
 class LBankRestAdapter:
     BASE_URL = "https://api.lbank.info"
     KLINE_ENDPOINT = "/v2/kline.do"
-
+    SYMBOLS_URL = "https://api.lbkex.com/v2/currencyPairs.do"
     MAX_PAGE_SIZE = 2000
     MIN_PAGE_SIZE = 1
 
@@ -58,6 +61,70 @@ class LBankRestAdapter:
                 "User-Agent": "TradePlatform/0.1.0",
             },
         )
+
+    async def fetch_symbols(self) -> list[str]:
+        """
+        Fetch all available LBank trading pairs.
+        Returns symbols in frontend format: BTC/USDT.
+        """
+
+        try:
+            response = await self.client.get(self.SYMBOLS_URL)
+            response.raise_for_status()
+
+        except httpx.TimeoutException as exc:
+            raise LBankHTTPError(
+                "LBank symbols request timed out"
+            ) from exc
+
+        except httpx.HTTPStatusError as exc:
+            raise LBankHTTPError(
+                f"LBank returned HTTP {exc.response.status_code}"
+            ) from exc
+
+        except httpx.RequestError as exc:
+            raise LBankHTTPError(
+                f"Could not connect to LBank: {exc}"
+            ) from exc
+
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise LBankAPIError(
+                "LBank returned invalid JSON for symbols"
+            ) from exc
+
+        self._validate_response(payload)
+
+        data = payload.get("data")
+
+        if not isinstance(data, list):
+            raise LBankAPIError(
+                "LBank symbols response data must be a list"
+            )
+
+        symbols = set()
+
+        for raw_symbol in data:
+            if not isinstance(raw_symbol, str):
+                continue
+
+            symbol = raw_symbol.strip().replace("_", "/").upper()
+
+            if not symbol or "/" not in symbol:
+                continue
+
+            base, quote = symbol.split("/", 1)
+
+            if base and quote:
+                symbols.add(symbol)
+
+        if not symbols:
+            raise LBankAPIError(
+                "LBank returned no valid trading symbols"
+            )
+
+        return sorted(symbols)
 
     async def _request_kline_payload(
             self,
@@ -171,31 +238,33 @@ class LBankRestAdapter:
     ) -> list[Candle]:
         """
         Fetch historical candles using forward pagination.
+        Supports fixed and calendar-based timeframes.
         """
 
-        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        if (
+                isinstance(limit, bool)
+                or not isinstance(limit, int)
+                or limit <= 0
+        ):
             raise ValueError("limit must be a positive integer")
 
         timeframe = Timeframe(timeframe)
 
-        if start_time is not None:
-            if start_time.tzinfo is None:
-                raise ValueError("start_time must be timezone-aware")
-
-        if end_time is not None:
-            if end_time.tzinfo is None:
-                raise ValueError("end_time must be timezone-aware")
-
         if (
                 start_time is not None
-                and end_time is not None
-                and start_time > end_time
+                and start_time.utcoffset() is None
         ):
-            raise ValueError("start_time cannot be after end_time")
+            raise ValueError(
+                "start_time must be timezone-aware"
+            )
 
-        interval = timedelta(
-            seconds=timeframe.duration_seconds
-        )
+        if (
+                end_time is not None
+                and end_time.utcoffset() is None
+        ):
+            raise ValueError(
+                "end_time must be timezone-aware"
+            )
 
         normalized_start = (
             start_time.astimezone(timezone.utc)
@@ -209,19 +278,30 @@ class LBankRestAdapter:
             else None
         )
 
+        if (
+                normalized_start is not None
+                and normalized_end is not None
+                and normalized_start > normalized_end
+        ):
+            raise ValueError(
+                "start_time cannot be after end_time"
+            )
+
         if normalized_start is not None:
             cursor = normalized_start
 
         elif normalized_end is not None:
-            cursor = (
-                    normalized_end
-                    - interval * (limit - 1)
+            cursor = shift_timeframe_time(
+                normalized_end,
+                timeframe,
+                -(limit - 1),
             )
 
         else:
-            cursor = (
-                    datetime.now(timezone.utc)
-                    - interval * limit
+            cursor = shift_timeframe_time(
+                datetime.now(timezone.utc),
+                timeframe,
+                -limit,
             )
 
         candles_by_time: dict[datetime, Candle] = {}
@@ -265,7 +345,11 @@ class LBankRestAdapter:
                 for candle in page
             )
 
-            next_cursor = last_time + interval
+            next_cursor = shift_timeframe_time(
+                last_time,
+                timeframe,
+                1,
+            )
 
             if next_cursor <= cursor:
                 break
@@ -356,10 +440,6 @@ class LBankRestAdapter:
 
         timeframe = Timeframe(timeframe)
 
-        interval = timedelta(
-            seconds=timeframe.duration_seconds
-        )
-
         def normalize_boundary(
                 value: datetime | None,
                 field_name: str,
@@ -379,8 +459,15 @@ class LBankRestAdapter:
 
             return value.astimezone(timezone.utc)
 
-        start = normalize_boundary(start_time, "start_time")
-        end = normalize_boundary(end_time, "end_time")
+        start = normalize_boundary(
+            start_time,
+            "start_time",
+        )
+
+        end = normalize_boundary(
+            end_time,
+            "end_time",
+        )
 
         if start is None:
             start = datetime.fromtimestamp(
@@ -413,13 +500,14 @@ class LBankRestAdapter:
             if not rows:
                 break
 
-            # Preserve raw timestamps before mapping.
-            # Invalid OHLCV rows still count for cursor progress.
+            # Read timestamps before candle validation.
+            # Even invalid OHLCV rows must advance pagination.
             try:
                 raw_times = [
                     rest_row_open_time(row)
                     for row in rows
                 ]
+
             except LBankMappingError as exc:
                 raise LBankAPIError(
                     f"Invalid raw LBank candle timestamps: {exc}"
@@ -427,7 +515,11 @@ class LBankRestAdapter:
 
             latest_raw_time = max(raw_times)
 
-            next_cursor = latest_raw_time + interval
+            next_cursor = shift_timeframe_time(
+                latest_raw_time,
+                timeframe,
+                1,
+            )
 
             if next_cursor <= cursor:
                 raise LBankPaginationError(
@@ -442,6 +534,7 @@ class LBankRestAdapter:
                     symbol=symbol,
                     timeframe=timeframe,
                 )
+
             except LBankMappingError as exc:
                 raise LBankAPIError(
                     f"Could not process historical page: {exc}"
@@ -457,7 +550,6 @@ class LBankRestAdapter:
                 if candle.open_time > end:
                     continue
 
-                # Avoid duplicates across page boundaries.
                 if (
                         last_yielded_time is not None
                         and candle.open_time <= last_yielded_time
@@ -469,8 +561,6 @@ class LBankRestAdapter:
             if valid_page:
                 last_yielded_time = valid_page[-1].open_time
 
-            # Yield even when all raw rows were invalid.
-            # The application layer still needs the checkpoint.
             yield HistoricalCandlePage(
                 candles=tuple(valid_page),
                 next_cursor=next_cursor,

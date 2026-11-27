@@ -2,46 +2,129 @@
   <div class="tv-toolbar">
     <div class="left">
       <div class="brand">TRADE</div>
+
       <div class="symbol-block">
-        <div class="symbol">{{ market.symbol }}</div>
-        <div class="exchange">LBank</div>
+        <label
+          class="field-caption"
+          for="symbol-combobox"
+        >
+          Symbol
+        </label>
+
+        <input
+          id="symbol-combobox"
+          class="symbol-input"
+          :value="market.symbol"
+          :list="symbolListId"
+          :disabled="market.symbolsLoading"
+          :title="market.symbolsError || 'Select trading pair'"
+          autocomplete="off"
+          placeholder="Select symbol"
+          @change="onSymbolChange"
+        />
+
+        <datalist :id="symbolListId">
+          <option
+            v-for="symbol in market.symbols"
+            :key="symbol"
+            :value="symbol"
+          />
+        </datalist>
+
+        <span class="exchange">
+          {{ market.symbolsLoading ? 'Loading symbols...' : 'LBank' }}
+        </span>
       </div>
-      <div v-if="lastCandle" class="price-block" :class="priceClass">
-        <span class="price">{{ lastCandle.close.toFixed(2) }}</span>
-        <span class="change">{{ changeText }}</span>
+
+      <div
+        v-if="lastCandle"
+        class="price-block"
+        :class="priceClass"
+      >
+        <span class="price">
+          {{ lastCandle.close.toFixed(2) }}
+        </span>
+
+        <span class="change">
+          {{ changeText }}
+        </span>
       </div>
     </div>
 
     <div class="center">
-      <div class="timeframes">
-        <button
-          v-for="tf in timeframes"
-          :key="tf"
-          :class="{ active: market.timeframe === tf }"
-          @click="$emit('timeframe', tf)"
+      <div class="timeframe-block">
+        <label
+          class="field-caption"
+          for="timeframe-combobox"
         >
-          {{ tf }}
-        </button>
+          Timeframe
+        </label>
+
+        <select
+          id="timeframe-combobox"
+          class="timeframe-select"
+          :value="market.timeframe"
+          @change="onTimeframeChange"
+        >
+          <optgroup label="REST + WebSocket">
+            <option
+              v-for="tf in supportedTimeframes"
+              :key="tf.value"
+              :value="tf.value"
+            >
+              {{ tf.label }}
+            </option>
+          </optgroup>
+
+          <optgroup label="REST only - No live stream">
+            <option value="8h" disabled>
+              8h
+            </option>
+            <option value="12h" disabled>
+              12h
+            </option>
+          </optgroup>
+
+          <optgroup label="WebSocket only - No history">
+            <option value="1y" disabled>
+              1y
+            </option>
+          </optgroup>
+        </select>
       </div>
     </div>
 
     <div class="right">
-      <div class="live-badge" :class="{ on: market.live }">
+      <div
+        class="live-badge"
+        :class="{ on: market.live }"
+      >
         <span class="dot"></span>
         {{ market.live ? 'LIVE' : 'OFF' }}
       </div>
+
       <button
         class="icon"
-        title="Sync 1000 candles from LBank"
+        title="Sync candles from LBank"
         :disabled="market.syncing"
         @click="$emit('sync')"
       >
         {{ market.syncing ? '…' : '⟳' }}
       </button>
-      <button class="icon" title="Reset zoom" @click="$emit('reset')">
+
+      <button
+        class="icon"
+        title="Reset zoom"
+        @click="$emit('reset')"
+      >
         ⌂
       </button>
-      <button class="icon" title="Go to latest" @click="$emit('latest')">
+
+      <button
+        class="icon"
+        title="Go to latest"
+        @click="$emit('latest')"
+      >
         ⇒
       </button>
     </div>
@@ -56,14 +139,27 @@ import type { Candle } from '../types'
 
 const market = useMarketStore()
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'timeframe', value: string): void
+  (e: 'symbol', value: string): void
   (e: 'sync'): void
   (e: 'reset'): void
   (e: 'latest'): void
 }>()
 
-const timeframes = ['1m', '5m', '15m', '30m', '1h', '4h', '1d']
+const symbolListId = 'lbank-symbol-options'
+
+const supportedTimeframes = [
+  { value: '1m', label: '1m' },
+  { value: '5m', label: '5m' },
+  { value: '15m', label: '15m' },
+  { value: '30m', label: '30m' },
+  { value: '1h', label: '1h' },
+  { value: '4h', label: '4h' },
+  { value: '1d', label: '1d' },
+  { value: '1w', label: '1w' },
+  { value: '1M', label: '1M' },
+]
 
 const lastCandle = computed<Candle | null>(() =>
   market.candles.length > 0
@@ -72,28 +168,69 @@ const lastCandle = computed<Candle | null>(() =>
 )
 
 const priceClass = computed(() => {
-  const c = lastCandle.value
-  if (!c) return ''
-  return c.close >= c.open ? 'up' : 'down'
+  const candle = lastCandle.value
+
+  if (!candle) return ''
+
+  return candle.close >= candle.open
+    ? 'up'
+    : 'down'
 })
 
 const changeText = computed(() => {
-  const c = lastCandle.value
-  if (!c) return ''
-  const diff = c.close - c.open
-  const pct = c.open !== 0 ? (diff / c.open) * 100 : 0
+  const candle = lastCandle.value
+
+  if (!candle) return ''
+
+  const diff = candle.close - candle.open
+
+  const percentage =
+    candle.open !== 0
+      ? (diff / candle.open) * 100
+      : 0
+
   const sign = diff >= 0 ? '+' : ''
-  return `${sign}${diff.toFixed(2)} (${sign}${pct.toFixed(2)}%)`
+
+  return (
+    `${sign}${diff.toFixed(2)} ` +
+    `(${sign}${percentage.toFixed(2)}%)`
+  )
 })
+
+function onTimeframeChange(event: Event): void {
+  const target = event.target as HTMLSelectElement
+  const value = target.value
+
+  if (value) {
+    emit('timeframe', value)
+  }
+}
+
+function onSymbolChange(event: Event): void {
+  const target = event.target as HTMLInputElement
+
+  const selected = market.symbols.find(
+    item =>
+      item.toUpperCase() === target.value.trim().toUpperCase(),
+  )
+
+  if (!selected) {
+    target.value = market.symbol
+    return
+  }
+
+  emit('symbol', selected)
+}
 </script>
 
 <style scoped>
 .tv-toolbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 16px;
-  height: 48px;
-  padding: 0 12px;
+  min-height: 58px;
+  padding: 4px 12px;
   background: #1e222d;
   border-bottom: 1px solid #2a2e39;
   color: #d1d4dc;
@@ -106,12 +243,20 @@ const changeText = computed(() => {
 .right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
+}
+
+.left {
+  min-width: 0;
 }
 
 .center {
   flex: 1;
   justify-content: center;
+}
+
+.right {
+  flex-shrink: 0;
 }
 
 .brand {
@@ -121,20 +266,56 @@ const changeText = computed(() => {
   font-size: 14px;
 }
 
-.symbol-block {
+.symbol-block,
+.timeframe-block {
   display: flex;
   flex-direction: column;
-  line-height: 1.1;
+  gap: 3px;
 }
 
-.symbol {
+.field-caption {
+  color: #787b86;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.symbol-input,
+.timeframe-select {
+  height: 27px;
+  background: #131722;
+  border: 1px solid #2a2e39;
+  border-radius: 4px;
+  color: #d1d4dc;
+  padding: 3px 8px;
+  font-size: 12px;
   font-weight: 600;
-  font-size: 14px;
+  outline: none;
+}
+
+.symbol-input {
+  width: 120px;
+  text-transform: uppercase;
+}
+
+.timeframe-select {
+  min-width: 110px;
+  cursor: pointer;
+}
+
+.symbol-input:focus,
+.timeframe-select:focus {
+  border-color: #2962ff;
+}
+
+.symbol-input:disabled {
+  opacity: 0.5;
+  cursor: wait;
 }
 
 .exchange {
   font-size: 10px;
   color: #787b86;
+  line-height: 1;
 }
 
 .price-block {
@@ -160,35 +341,6 @@ const changeText = computed(() => {
 .change {
   font-size: 11px;
   color: #787b86;
-}
-
-.timeframes {
-  display: flex;
-  gap: 2px;
-  background: #131722;
-  border-radius: 4px;
-  padding: 2px;
-}
-
-.timeframes button {
-  background: transparent;
-  border: none;
-  color: #787b86;
-  padding: 4px 10px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  border-radius: 3px;
-}
-
-.timeframes button:hover {
-  color: #d1d4dc;
-  background: #2a2e39;
-}
-
-.timeframes button.active {
-  background: #2962ff;
-  color: #ffffff;
 }
 
 .live-badge {
@@ -223,6 +375,7 @@ const changeText = computed(() => {
   100% {
     opacity: 1;
   }
+
   50% {
     opacity: 0.4;
   }
@@ -246,5 +399,25 @@ const changeText = computed(() => {
 .icon:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+@media (max-width: 760px) {
+  .tv-toolbar {
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px;
+  }
+
+  .left,
+  .center,
+  .right {
+    gap: 8px;
+  }
+
+  .center {
+    order: 3;
+    width: 100%;
+    justify-content: flex-start;
+  }
 }
 </style>

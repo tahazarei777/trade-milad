@@ -5,9 +5,44 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 from typing import Any, Sequence
-
+from app.domain.value_objects.timeframe import (
+    Timeframe,
+    shift_timeframe_time,
+)
 from app.domain.entities.candle import Candle
-from app.domain.value_objects.timeframe import Timeframe
+
+# REST and WebSocket have separate timeframe identifiers.
+
+REST_TIMEFRAMES = {
+    Timeframe.ONE_MINUTE: "minute1",
+    Timeframe.FIVE_MINUTES: "minute5",
+    Timeframe.FIFTEEN_MINUTES: "minute15",
+    Timeframe.THIRTY_MINUTES: "minute30",
+
+    Timeframe.ONE_HOUR: "hour1",
+    Timeframe.FOUR_HOURS: "hour4",
+    Timeframe.EIGHT_HOURS: "hour8",
+    Timeframe.TWELVE_HOURS: "hour12",
+
+    Timeframe.ONE_DAY: "day1",
+    Timeframe.ONE_WEEK: "week1",
+    Timeframe.ONE_MONTH: "month1",
+}
+
+WEBSOCKET_TIMEFRAMES = {
+    Timeframe.ONE_MINUTE: "1min",
+    Timeframe.FIVE_MINUTES: "5min",
+    Timeframe.FIFTEEN_MINUTES: "15min",
+    Timeframe.THIRTY_MINUTES: "30min",
+
+    Timeframe.ONE_HOUR: "1hr",
+    Timeframe.FOUR_HOURS: "4hr",
+
+    Timeframe.ONE_DAY: "day",
+    Timeframe.ONE_WEEK: "week",
+    Timeframe.ONE_MONTH: "month",
+    Timeframe.ONE_YEAR: "year",
+}
 
 
 class LBankMappingError(ValueError):
@@ -36,6 +71,7 @@ REST_TIMEFRAMES = {
     Timeframe.TWELVE_HOURS: "hour12",
     Timeframe.ONE_DAY: "day1",
     Timeframe.ONE_WEEK: "week1",
+    Timeframe.ONE_MONTH: "month1",
 }
 
 WEBSOCKET_TIMEFRAMES = {
@@ -47,6 +83,9 @@ WEBSOCKET_TIMEFRAMES = {
     Timeframe.FOUR_HOURS: "4hr",
     Timeframe.ONE_DAY: "day",
     Timeframe.ONE_WEEK: "week",
+    Timeframe.ONE_MONTH: "month",
+    Timeframe.ONE_YEAR: "year",
+
 }
 
 
@@ -193,39 +232,53 @@ def _is_closed(
         now: datetime | None = None,
 ) -> bool:
     """
-    Determine whether the candle interval has ended.
-
-    This is a local time-based estimate. Finality is not
-    explicitly guaranteed by the LBank kbar payload.
+    Estimate whether a candle interval has ended.
+    Supports both fixed and calendar-based timeframes.
     """
 
     timeframe = Timeframe(timeframe)
 
     now = now or datetime.now(UTC)
 
-    if now.tzinfo is None:
+    if now.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
 
+    now = now.astimezone(UTC)
+
     if timeframe in {
-        Timeframe.ONE_MINUTE,
-        Timeframe.FIVE_MINUTES,
-        Timeframe.FIFTEEN_MINUTES,
-        Timeframe.THIRTY_MINUTES,
-        Timeframe.ONE_HOUR,
-        Timeframe.FOUR_HOURS,
-        Timeframe.TWELVE_HOURS,
-        Timeframe.ONE_DAY,
-        Timeframe.ONE_WEEK,
+        Timeframe.ONE_MONTH,
+        Timeframe.ONE_YEAR,
     }:
+        close_time = shift_timeframe_time(
+            open_time,
+            timeframe,
+            1,
+        )
+
+    else:
+        fixed_timeframes = {
+            Timeframe.ONE_MINUTE,
+            Timeframe.FIVE_MINUTES,
+            Timeframe.FIFTEEN_MINUTES,
+            Timeframe.THIRTY_MINUTES,
+            Timeframe.ONE_HOUR,
+            Timeframe.FOUR_HOURS,
+            Timeframe.EIGHT_HOURS,
+            Timeframe.TWELVE_HOURS,
+            Timeframe.ONE_DAY,
+            Timeframe.ONE_WEEK,
+        }
+
+        if timeframe not in fixed_timeframes:
+            raise LBankTimeframeNotSupported(
+                f"Cannot determine candle close time: {timeframe}"
+            )
+
         close_time = open_time + timedelta(
             seconds=timeframe.duration_seconds
         )
 
-        return close_time <= now.astimezone(UTC)
-
-    raise LBankTimeframeNotSupported(
-        f"Cannot determine candle close time: {timeframe}"
-    )
+    return close_time <= now
 
 
 def rest_row_to_candle(
@@ -247,7 +300,6 @@ def rest_row_to_candle(
         raise LBankMappingError(
             f"Expected 6 REST fields, received invalid row: {row}"
         )
-
 
     open_time = rest_row_open_time(row)
 

@@ -1,27 +1,27 @@
-
 <template>
   <div class="chart-view">
     <ChartToolbar
-      @timeframe="onTimeframe"
-      @sync="onSync"
-      @reset="onReset"
-      @latest="onLatest"
+        @symbol="onSymbol"
+        @timeframe="onTimeframe"
+        @sync="onSync"
+        @reset="onReset"
+        @latest="onLatest"
     />
 
     <div class="chart-body">
       <aside class="left-sidebar">
         <button
-          v-for="tool in tools"
-          :key="tool.id"
-          class="tool"
-          :title="tool.title"
+            v-for="tool in tools"
+            :key="tool.id"
+            class="tool"
+            :title="tool.title"
         >
           {{ tool.icon }}
         </button>
       </aside>
 
       <div ref="containerRef" class="chart-container">
-        <canvas ref="canvasRef" />
+        <canvas ref="canvasRef"/>
 
         <div v-if="ohlcCandle" class="ohlc-bar">
           <span class="sym">{{ market.symbol }}</span>
@@ -64,22 +64,22 @@
         </div>
 
         <div
-          v-if="market.historyLoading"
-          class="history-status"
+            v-if="market.historyLoading"
+            class="history-status"
         >
           Loading older candles…
         </div>
 
         <div
-          v-else-if="market.historyError"
-          class="history-status history-error"
+            v-else-if="market.historyError"
+            class="history-status history-error"
         >
           History error: {{ market.historyError }}
         </div>
 
         <div
-          v-else-if="market.historyExhausted"
-          class="history-status"
+            v-else-if="market.historyExhausted"
+            class="history-status"
         >
           Reached the oldest available candle
         </div>
@@ -89,15 +89,15 @@
         </div>
 
         <div
-          v-else-if="market.error"
-          class="overlay error"
+            v-else-if="market.error"
+            class="overlay error"
         >
           Error: {{ market.error }}
         </div>
 
         <div
-          v-else-if="market.candles.length === 0"
-          class="overlay"
+            v-else-if="market.candles.length === 0"
+            class="overlay"
         >
           No market data available.
         </div>
@@ -107,21 +107,13 @@
 </template>
 
 <script setup lang="ts">
-import {
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  watch,
-} from 'vue'
+import {onBeforeUnmount, onMounted, ref, watch,} from 'vue'
 
 import ChartToolbar from './components/ChartToolbar.vue'
-import {
-  ChartEngine,
-  type ChartViewportState,
-} from './chart/engine/chart_engine'
-import { MouseController } from './chart/interactions/mouse_controller'
-import { useMarketStore } from './stores/market_store'
-import type { Candle } from './types'
+import {ChartEngine, type ChartViewportState,} from './chart/engine/chart_engine'
+import {MouseController} from './chart/interactions/mouse_controller'
+import {useMarketStore} from './stores/market_store'
+import type {Candle} from './types'
 
 const market = useMarketStore()
 
@@ -141,13 +133,13 @@ let crosshairRaf: number | null = null
 let disposed = false
 
 const tools = [
-  { id: 'crosshair', icon: '✛', title: 'Crosshair' },
-  { id: 'trend', icon: '╱', title: 'Trend Line' },
-  { id: 'hline', icon: '─', title: 'Horizontal Line' },
-  { id: 'rect', icon: '▭', title: 'Rectangle' },
-  { id: 'fib', icon: 'Φ', title: 'Fibonacci' },
-  { id: 'text', icon: 'T', title: 'Text' },
-  { id: 'eraser', icon: '⌫', title: 'Remove' },
+  {id: 'crosshair', icon: '✛', title: 'Crosshair'},
+  {id: 'trend', icon: '╱', title: 'Trend Line'},
+  {id: 'hline', icon: '─', title: 'Horizontal Line'},
+  {id: 'rect', icon: '▭', title: 'Rectangle'},
+  {id: 'fib', icon: 'Φ', title: 'Fibonacci'},
+  {id: 'text', icon: 'T', title: 'Text'},
+  {id: 'eraser', icon: '⌫', title: 'Remove'},
 ]
 
 function fmt(value: number): string {
@@ -155,28 +147,28 @@ function fmt(value: number): string {
 }
 
 function candleColorOf(
-  candle: Candle | null,
+    candle: Candle | null,
 ): string {
   if (!candle) return ''
 
   return candle.close >= candle.open
-    ? 'up'
-    : 'down'
+      ? 'up'
+      : 'down'
 }
 
 function changeText(candle: Candle): string {
   const diff = candle.close - candle.open
 
   const percentage =
-    candle.open !== 0
-      ? (diff / candle.open) * 100
-      : 0
+      candle.open !== 0
+          ? (diff / candle.open) * 100
+          : 0
 
   const sign = diff >= 0 ? '+' : ''
 
   return (
-    `${sign}${diff.toFixed(2)} ` +
-    `(${sign}${percentage.toFixed(2)}%)`
+      `${sign}${diff.toFixed(2)} ` +
+      `(${sign}${percentage.toFixed(2)}%)`
   )
 }
 
@@ -186,19 +178,19 @@ function formatTime(unixSec: number): string {
   const yyyy = date.getUTCFullYear()
 
   const mm = String(
-    date.getUTCMonth() + 1,
+      date.getUTCMonth() + 1,
   ).padStart(2, '0')
 
   const dd = String(
-    date.getUTCDate(),
+      date.getUTCDate(),
   ).padStart(2, '0')
 
   const HH = String(
-    date.getUTCHours(),
+      date.getUTCHours(),
   ).padStart(2, '0')
 
   const MM = String(
-    date.getUTCMinutes(),
+      date.getUTCMinutes(),
   ).padStart(2, '0')
 
   return `${yyyy}-${mm}-${dd} ${HH}:${MM}`
@@ -211,12 +203,12 @@ function updateOhlcHover(): void {
   const hovered = engine.getCrosshairCandle()
 
   const target =
-    hovered ??
-    (
-      market.candles.length > 0
-        ? market.candles[market.candles.length - 1]
-        : null
-    )
+      hovered ??
+      (
+          market.candles.length > 0
+              ? market.candles[market.candles.length - 1]
+              : null
+      )
 
   ohlcCandle.value = target
   candleColor.value = candleColorOf(target)
@@ -240,13 +232,13 @@ function scheduleOhlcUpdate(): void {
  * request the next older REST page.
  */
 function onViewportChanged(
-  state: ChartViewportState,
+    state: ChartViewportState,
 ): void {
   if (disposed) return
 
   if (
-    state.nearHistoryStart &&
-    !market.historyExhausted
+      state.nearHistoryStart &&
+      !market.historyExhausted
   ) {
     void market.loadOlder()
   }
@@ -254,15 +246,15 @@ function onViewportChanged(
 
 
 async function onTimeframe(
-  timeframe: string,
+    timeframe: string,
 ): Promise<void> {
   if (market.timeframe === timeframe) return
 
   market.timeframe = timeframe
 
   engine?.setSymbol(
-    market.symbol,
-    market.timeframe,
+      market.symbol,
+      market.timeframe,
   )
 
   engine?.scrollToLatest()
@@ -270,6 +262,23 @@ async function onTimeframe(
   await market.load()
 }
 
+
+async function onSymbol(
+    symbol: string,
+): Promise<void> {
+  if (market.symbol === symbol) return
+
+  market.symbol = symbol
+
+  engine?.setSymbol(
+      market.symbol,
+      market.timeframe,
+  )
+
+  engine?.scrollToLatest()
+
+  await market.load()
+}
 
 async function onSync(): Promise<void> {
   await market.sync()
@@ -294,23 +303,31 @@ onMounted(async () => {
   engine = new ChartEngine(canvasRef.value)
 
   mouse = new MouseController(
-    canvasRef.value,
-    engine,
+      canvasRef.value,
+      engine,
   )
 
+  await market.loadSymbols()
+
+  if (disposed || !engine) return
+
   engine.setSymbol(
-    market.symbol,
-    market.timeframe,
+      market.symbol,
+      market.timeframe,
   )
+
+  await market.load()
+
+  if (disposed || !engine) return
 
   // Register the historical viewport event.
   engine.setViewportChangeHandler(
-    onViewportChanged,
+      onViewportChanged,
   )
 
   // Update the OHLC toolbar when the crosshair moves.
   const originalSetCrosshair =
-    engine.setCrosshair.bind(engine)
+      engine.setCrosshair.bind(engine)
 
   engine.setCrosshair = (visible, x, y) => {
     originalSetCrosshair(visible, x, y)
@@ -333,7 +350,7 @@ onMounted(async () => {
     })
 
     resizeObserver.observe(
-      containerRef.value,
+        containerRef.value,
     )
   }
 
@@ -348,25 +365,25 @@ onMounted(async () => {
  * use the same candle collection.
  */
 watch(
-  () => market.candles,
-  (newCandles) => {
-    if (!engine) return
+    () => market.candles,
+    (newCandles) => {
+      if (!engine) return
 
-    engine.setCandles(newCandles)
+      engine.setCandles(newCandles)
 
-    updateOhlcHover()
-  },
+      updateOhlcHover()
+    },
 )
 
 
 watch(
-  () => market.timeframe,
-  (timeframe) => {
-    engine?.setSymbol(
-      market.symbol,
-      timeframe,
-    )
-  },
+    () => market.timeframe,
+    (timeframe) => {
+      engine?.setSymbol(
+          market.symbol,
+          timeframe,
+      )
+    },
 )
 
 

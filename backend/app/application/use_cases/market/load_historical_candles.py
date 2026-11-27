@@ -1,3 +1,9 @@
+
+from datetime import datetime, timezone
+
+from app.application.dto.historical_candle_page import (
+    HistoricalCandlePage,
+)
 from app.application.ports.candle_repository import CandleRepository
 from app.application.ports.market_data_port import MarketDataPort
 from app.domain.value_objects.timeframe import Timeframe
@@ -5,13 +11,14 @@ from app.domain.value_objects.timeframe import Timeframe
 
 class LoadHistoricalCandles:
     """
-    Fetch the latest N candles from the exchange and persist them.
+    Load historical candles page by page.
 
-    Strategy:
-    - The exchange adapter is asked for the most recent `max_candles`
-      candles in the requested timeframe.
-    - Persisted rows are UPSERTed by (exchange, symbol, timeframe, open_time).
+    Supports both:
+    - HistoricalCandlePage returned by the real adapter.
+    - Candle lists returned by test doubles.
     """
+
+    MAX_PAGE_SIZE = 2000
 
     def __init__(
         self,
@@ -40,21 +47,81 @@ class LoadHistoricalCandles:
         if not symbol:
             raise ValueError("Symbol cannot be empty")
 
-        if isinstance(max_candles, bool) or not isinstance(max_candles, int):
-            raise ValueError("max_candles must be an integer")
+        if (
+            isinstance(max_candles, bool)
+            or not isinstance(max_candles, int)
+            or max_candles <= 0
+        ):
+            raise ValueError(
+                "max_candles must be a positive integer"
+            )
 
-        if max_candles <= 0:
-            raise ValueError("max_candles must be positive")
-
-        candles = await self.market_data.fetch_historical_candles(
-            symbol=symbol,
-            timeframe=timeframe,
-            limit=max_candles,
+        latest_candles = (
+            await self.candle_repository.get_latest_candles(
+                exchange=exchange,
+                symbol=symbol,
+                timeframe=timeframe.value,
+                limit=1,
+            )
         )
 
-        if not candles:
-            return 0
+        if latest_candles:
+            # Re-fetch the latest candle because it may
+            # still be open or may have changed.
+            start_time = latest_candles[-1].open_time
 
-        await self.candle_repository.save_many(candles)
+        else:
+            # Initial historical synchronization.
+            start_time = datetime(
+                1970,
+                1,
+                1,
+                tzinfo=timezone.utc,
+            )
 
-        return len(candles)
+        end_time = datetime.now(timezone.utc)
+
+        saved_count = 0
+
+        page_size = min(
+            max_candles,
+            self.MAX_PAGE_SIZE,
+        )
+
+        async for page in (
+            self.market_data.iter_historical_candle_pages(
+                symbol=symbol,
+                timeframe=timeframe,
+                start_time=start_time,
+                end_time=end_time,
+                page_size=page_size,
+            )
+        ):
+
+            if isinstance(page, HistoricalCandlePage):
+                page_candles = list(page.candles)
+            else:
+                # Compatibility with test doubles that yield
+                # plain lists of Candle objects.
+                page_candles = list(page)
+
+            if not page_candles:
+                continue
+
+            remaining = max_candles - saved_count
+
+            if remaining <= 0:
+                break
+
+            page_candles = page_candles[:remaining]
+
+            await self.candle_repository.save_many(
+                page_candles
+            )
+
+            saved_count += len(page_candles)
+
+            if saved_count >= max_candles:
+                break
+
+        return saved_count

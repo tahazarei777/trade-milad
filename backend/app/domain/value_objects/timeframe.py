@@ -1,4 +1,4 @@
-
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 
 
@@ -51,3 +51,60 @@ class Timeframe(str, Enum):
             raise ValueError(
                 f"Unsupported timeframe: {value}"
             ) from exc
+
+
+def shift_timeframe_time(
+    value: datetime,
+    timeframe: Timeframe,
+    steps: int = 1,
+) -> datetime:
+    """
+    Shift a datetime by a number of timeframe intervals.
+
+    Calendar timeframes are aligned to their opening boundary:
+    1M -> first day of the month
+    1y -> first day of the year
+
+    The returned datetime is always UTC-aware.
+    """
+
+    if not isinstance(value, datetime):
+        raise ValueError("value must be a datetime")
+
+    if value.utcoffset() is None:
+        raise ValueError("value must be timezone-aware")
+
+    if isinstance(steps, bool) or not isinstance(steps, int):
+        raise ValueError("steps must be an integer")
+
+    timeframe = Timeframe(timeframe)
+    value = value.astimezone(timezone.utc)
+
+    if timeframe == Timeframe.ONE_MONTH:
+        month_index = (
+            value.year * 12
+            + value.month - 1
+            + steps
+        )
+
+        year, month_index = divmod(month_index, 12)
+        month = month_index + 1
+
+        return datetime(
+            year,
+            month,
+            1,
+            tzinfo=timezone.utc,
+        )
+
+    if timeframe == Timeframe.ONE_YEAR:
+        return datetime(
+            value.year + steps,
+            1,
+            1,
+            tzinfo=timezone.utc,
+        )
+
+    return value + timedelta(
+        seconds=timeframe.duration_seconds * steps
+    )
