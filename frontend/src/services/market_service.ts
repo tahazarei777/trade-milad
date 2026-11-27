@@ -2,8 +2,6 @@ import axios from 'axios'
 
 import type {
   CandleListResponse,
-  SyncRequest,
-  SyncResponse,
 } from '../types'
 
 const api = axios.create({
@@ -12,33 +10,23 @@ const api = axios.create({
 })
 
 export interface FetchCandlesParams {
-  exchange?: string
+  exchange: string
   symbol: string
   timeframe: string
   limit: number
 }
 
+/**
+ * Fetch historical candles directly from LBank.
+ * No database is used by this service.
+ */
 export async function fetchCandles(
   params: FetchCandlesParams,
 ): Promise<CandleListResponse> {
-  const { data } = await api.get<CandleListResponse>('/market/candles', {
-    params,
-  })
-  return data
-}
+  const { data } = await api.get<CandleListResponse>(
+    '/market/candles',
+    { params },
+  )
 
-export async function fetchLiveCandles(
-  params: FetchCandlesParams,
-): Promise<CandleListResponse> {
-  const { data } = await api.get<CandleListResponse>('/market/candles/live', {
-    params,
-  })
-  return data
-}
-
-export async function syncCandles(
-  payload: SyncRequest,
-): Promise<SyncResponse> {
-  const { data } = await api.post<SyncResponse>('/market/sync', payload)
   return data
 }

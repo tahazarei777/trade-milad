@@ -1,10 +1,13 @@
+import logging
 import os
-
-import django
 from contextlib import asynccontextmanager
 
+import django
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+
+logger = logging.getLogger(__name__)
 
 
 os.environ.setdefault(
@@ -12,24 +15,30 @@ os.environ.setdefault(
     "app.config.django_settings",
 )
 
-# Django must be initialized before importing anything that touches ORM.
+# Keep Django initialization because the project may still use
+# Django ORM for charts and drawings.
 django.setup()
 
 
 from app.presentation.api import market as market_api  # noqa: E402
+from app.presentation.websockets.market import (  # noqa: E402
+    router as market_websocket_router,
+)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    print("Trade application started.")
+    logger.info("Trade application started.")
+
     yield
-    print("Trade application stopped.")
+
+    logger.info("Trade application stopped.")
 
 
 app = FastAPI(
     title="Trade Platform API",
-    description="Local cryptocurrency trading platform",
-    version="0.1.0",
+    description="Local cryptocurrency market and chart platform",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -47,6 +56,7 @@ app.add_middleware(
 
 
 app.include_router(market_api.router)
+app.include_router(market_websocket_router)
 
 
 @app.get("/health")
@@ -54,4 +64,7 @@ async def health_check():
     return {
         "status": "ok",
         "application": "Trade Platform",
+        "market_data": "lbank",
+        "candle_storage": "disabled",
+        "websocket": True,
     }

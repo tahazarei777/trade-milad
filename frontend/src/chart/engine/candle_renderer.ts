@@ -1,9 +1,7 @@
+
 import type { Candle } from '../../types'
 import type { CoordinateSystem } from './coordinate_system'
 
-/**
- * TradingView dark theme colors.
- */
 export const COLORS = {
   background: '#131722',
   grid: '#1e222d',
@@ -28,37 +26,73 @@ export function renderVolume(
   startIdx: number,
   endIdx: number,
 ): void {
-  const { chartX, chartY, chartW, chartH } = coords.layout
-  const volHeight = chartH * 0.18
-  const volY = chartY + chartH - volHeight
+  const {
+    chartX,
+    chartY,
+    chartW,
+    chartH,
+  } = coords.layout
+
+  const volumeHeight = chartH * 0.18
+  const volumeY = chartY + chartH - volumeHeight
 
   const start = Math.max(0, Math.floor(startIdx))
-  const end = Math.min(candles.length - 1, Math.ceil(endIdx))
+  const end = Math.min(
+    candles.length - 1,
+    Math.ceil(endIdx),
+  )
+
   if (start > end) return
 
-  let maxVol = 0
-  for (let i = start; i <= end; i++) {
-    if (candles[i].volume > maxVol) maxVol = candles[i].volume
-  }
-  if (maxVol <= 0) return
+  let maxVolume = 0
 
-  const barW = Math.max(1, coords.barSpacing * 0.7)
+  for (let i = start; i <= end; i++) {
+    if (candles[i].volume > maxVolume) {
+      maxVolume = candles[i].volume
+    }
+  }
+
+  if (maxVolume <= 0) return
+
+  const barWidth = Math.max(
+    1,
+    coords.barSpacing * 0.7,
+  )
 
   ctx.save()
+
   ctx.beginPath()
   ctx.rect(chartX, chartY, chartW, chartH)
   ctx.clip()
 
   for (let i = start; i <= end; i++) {
-    const c = candles[i]
+    const candle = candles[i]
     const x = coords.barToX(i)
-    if (x < chartX - barW || x > chartX + chartW + barW) continue
 
-    const h = (c.volume / maxVol) * volHeight
-    const y = volY + volHeight - h
-    const isUp = c.close >= c.open
-    ctx.fillStyle = isUp ? COLORS.bullishVolume : COLORS.bearishVolume
-    ctx.fillRect(x - barW / 2, y, barW, h)
+    if (
+      x < chartX - barWidth ||
+      x > chartX + chartW + barWidth
+    ) {
+      continue
+    }
+
+    const height =
+      (candle.volume / maxVolume) * volumeHeight
+
+    const y = volumeY + volumeHeight - height
+
+    const isBullish = candle.close >= candle.open
+
+    ctx.fillStyle = isBullish
+      ? COLORS.bullishVolume
+      : COLORS.bearishVolume
+
+    ctx.fillRect(
+      x - barWidth / 2,
+      y,
+      barWidth,
+      height,
+    )
   }
 
   ctx.restore()
@@ -71,46 +105,100 @@ export function renderCandles(
   startIdx: number,
   endIdx: number,
 ): void {
-  const { chartX, chartY, chartW, chartH } = coords.layout
+  const {
+    chartX,
+    chartY,
+    chartW,
+    chartH,
+  } = coords.layout
+
   const start = Math.max(0, Math.floor(startIdx))
-  const end = Math.min(candles.length - 1, Math.ceil(endIdx))
+
+  const end = Math.min(
+    candles.length - 1,
+    Math.ceil(endIdx),
+  )
+
   if (start > end) return
 
-  const barW = Math.max(1, coords.barSpacing * 0.7)
-  const wickW = Math.max(1, Math.min(barW, 1.5))
+  const barWidth = Math.max(
+    1,
+    coords.barSpacing * 0.7,
+  )
+
+  const wickWidth = Math.max(
+    1,
+    Math.min(barWidth, 1.5),
+  )
 
   ctx.save()
+
   ctx.beginPath()
   ctx.rect(chartX, chartY, chartW, chartH)
   ctx.clip()
 
   for (let i = start; i <= end; i++) {
-    const c = candles[i]
+    const candle = candles[i]
+
     const x = coords.barToX(i)
-    if (x < chartX - barW || x > chartX + chartW + barW) continue
 
-    const isUp = c.close >= c.open
-    const color = isUp ? COLORS.bullish : COLORS.bearish
+    if (
+      x < chartX - barWidth ||
+      x > chartX + chartW + barWidth
+    ) {
+      continue
+    }
 
-    const yHigh = coords.priceToY(c.high)
-    const yLow = coords.priceToY(c.low)
-    const yOpen = coords.priceToY(c.open)
-    const yClose = coords.priceToY(c.close)
+    const isBullish = candle.close >= candle.open
+
+    const color = isBullish
+      ? COLORS.bullish
+      : COLORS.bearish
+
+    const isLive =
+      i === candles.length - 1 &&
+      !candle.is_closed
+
+    const yHigh = coords.priceToY(candle.high)
+    const yLow = coords.priceToY(candle.low)
+    const yOpen = coords.priceToY(candle.open)
+    const yClose = coords.priceToY(candle.close)
 
     ctx.strokeStyle = color
     ctx.fillStyle = color
+    ctx.lineCap = 'round'
 
-    // Wick
+    // Subtle glow for the active candle.
+    if (isLive) {
+      ctx.shadowColor = color
+      ctx.shadowBlur = 7
+    }
+
+    // Candle wick.
     ctx.beginPath()
     ctx.moveTo(x, yHigh)
     ctx.lineTo(x, yLow)
-    ctx.lineWidth = wickW
+    ctx.lineWidth = wickWidth
     ctx.stroke()
 
-    // Body
+    // Candle body.
     const bodyTop = Math.min(yOpen, yClose)
-    const bodyH = Math.max(1, Math.abs(yOpen - yClose))
-    ctx.fillRect(x - barW / 2, bodyTop, barW, bodyH)
+
+    const bodyHeight = Math.max(
+      1,
+      Math.abs(yOpen - yClose),
+    )
+
+    ctx.fillRect(
+      x - barWidth / 2,
+      bodyTop,
+      barWidth,
+      bodyHeight,
+    )
+
+    // Remove shadow before drawing next candle.
+    ctx.shadowBlur = 0
+    ctx.shadowColor = 'transparent'
   }
 
   ctx.restore()
