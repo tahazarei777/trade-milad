@@ -71,6 +71,7 @@ export async function loadPlugins(force = false): Promise<void> {
   loadingPromise = (async () => {
     const response = await axios.get<{ plugins: unknown[] }>('/api/plugins', {
       timeout: 15000,
+      headers: { 'Cache-Control': 'no-cache' },
     })
     const manifests = Array.isArray(response.data?.plugins)
       ? response.data.plugins
@@ -82,8 +83,9 @@ export async function loadPlugins(force = false): Promise<void> {
 
         const manifest = rawManifest
         try {
-          // The URL is served by FastAPI and intentionally resolved at runtime.
-          const imported = await import(/* @vite-ignore */ manifest.frontend_url as string)
+          const pluginUrl = new URL(manifest.frontend_url as string, window.location.origin)
+          pluginUrl.searchParams.set('v', manifest.version || '0.1.0')
+          const imported = await import(/* @vite-ignore */ pluginUrl.toString())
           const pluginModule = imported.default as PluginModule | undefined
 
           if (!pluginModule || typeof pluginModule.activate !== 'function') {
