@@ -440,9 +440,9 @@ function handleDrawingControlsState(event: Event): void {
   if (!state) return
 
   activeDrawingTool.value = state.activeTool ?? null
-  keepDrawing.value = state.keepDrawing === true
+  keepDrawing.value = state.keepDrawing
   magnetMode.value = state.magnet ?? 'off'
-  objectTreeOpen.value = state.treeOpen === true
+  objectTreeOpen.value = state.treeOpen
 }
 
 watch(drawingPluginReady, ready => {
