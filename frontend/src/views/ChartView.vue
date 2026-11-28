@@ -1,100 +1,127 @@
+
 <template>
   <div class="chart-view">
     <div class="chart-wrapper">
-
       <TradingViewChart
-          ref="chartRef"
-          :candles="displayCandles"
-          :candle-revision="market.candleRevision"
-          :live-price="market.livePrice?.price ?? null"
-          :history-loading="market.historyLoading"
-          :history-exhausted="market.historyExhausted"
-          @near-history-start="loadOlderCandles"
+        ref="chartRef"
+        :market-key="displayMarketKey"
+        :candles="displayCandles"
+        :candle-revision="market.candleRevision"
+        :live-price="market.livePrice?.price ?? null"
+        :history-loading="market.historyLoading"
+        :history-exhausted="market.historyExhausted"
+        @near-history-start="loadOlderCandles"
       />
 
-      <!-- Loading overlay -->
+      <!-- Market loading -->
       <Transition name="fade">
         <div
-            v-if="market.loading"
-            class="chart-message loading-message"
-            role="status"
+          v-if="market.loading"
+          class="chart-message loading-message"
+          role="status"
         >
           <span class="loader"></span>
-
           <span>
-            در حال بارگذاری {{ market.symbol }}...
+            در حال دریافت اطلاعات {{ market.symbol }}...
           </span>
         </div>
       </Transition>
 
-      <!-- Initial / replacement load error -->
+      <!-- Market loading error -->
       <div
-          v-if="market.error && displayCandles.length === 0"
-          class="chart-message error-message"
-          role="alert"
+        v-if="market.error"
+        class="chart-message error-message"
+        role="alert"
       >
-        <span>{{ market.error }}</span>
+        <span>
+          دریافت اطلاعات {{ market.symbol }} ناموفق بود.
+        </span>
+
+        <small>{{ market.error }}</small>
 
         <button
-            type="button"
-            class="retry-btn"
-            @click="retryLoad"
+          type="button"
+          class="retry-btn"
+          @click="retryLoad"
         >
           تلاش مجدد
         </button>
       </div>
 
-      <!-- Live connection status -->
+      <!-- Empty market -->
       <div
-          v-if="
+        v-if="
+          !market.loading &&
+          !market.error &&
+          displayCandles.length === 0
+        "
+        class="chart-message empty-message"
+      >
+        اطلاعاتی برای نمایش این نماد وجود ندارد.
+      </div>
+
+      <!-- WebSocket error -->
+      <div
+        v-if="
           market.connectionError &&
           !market.loading &&
           !market.error
         "
-          class="connection-message"
+        class="connection-message"
       >
         {{ market.connectionError }}
       </div>
 
-      <!-- Older candles loading -->
+      <!-- Historical loading -->
       <div
-          v-if="market.historyLoading"
-          class="history-message"
+        v-if="market.historyLoading"
+        class="history-message"
       >
         در حال بارگذاری تاریخچه...
       </div>
 
       <div
-          v-if="market.historyError"
-          class="history-error"
+        v-if="market.historyError"
+        class="history-error"
       >
         {{ market.historyError }}
       </div>
-
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import {nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch,} from 'vue'
+import {
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+} from 'vue'
 
 import TradingViewChart from '../components/TradingViewChart.vue'
-
-import {useMarketStore} from '../stores/market_store'
-import type {Candle} from '../types'
+import { useMarketStore } from '../stores/market_store'
+import type { Candle } from '../types'
 
 const market = useMarketStore()
 
 const chartRef = ref<
-    InstanceType<typeof TradingViewChart> | null
+  InstanceType<typeof TradingViewChart> | null
 >(null)
 
-// This keeps the previous chart data visible while a new
-// symbol/timeframe is being requested.
+// Candle data currently displayed on the chart.
+// This is intentionally separate from market.candles so the previous
+// market stays visible while the next request is loading.
 const displayCandles = shallowRef<Candle[]>([])
+
+// Identifies the market whose candle data is currently displayed.
+// It changes only after successful loading of the next market.
+const displayMarketKey = ref('')
 
 let isUnmounted = false
 let loadSequence = 0
+let isSwitchingMarket = false
 
 function currentMarketKey(): string {
   return [
@@ -104,52 +131,110 @@ function currentMarketKey(): string {
   ].join(':')
 }
 
+function isRequestOutdated(
+  sequence: number,
+  requestedKey: string,
+): boolean {
+  return (
+    isUnmounted ||
+    sequence !== loadSequence ||
+    requestedKey !== currentMarketKey()
+  )
+}
+
+/**
+ * Load the selected symbol/timeframe.
+ *
+ * Only the latest request may replace the displayed candles
+ * or start a WebSocket connection.
+ */
 async function loadCurrentMarket(): Promise<void> {
   const sequence = ++loadSequence
   const requestedKey = currentMarketKey()
 
-  // Stop the previous symbol's live connection.
+  isSwitchingMarket = true
+
+  // Stop the previous market connection immediately.
   market.stopLive()
 
-  await market.load()
+  try {
+    await market.load()
 
-  // Ignore obsolete requests and symbol changes that happened
-  // while the current request was waiting for the API.
-  if (
-      isUnmounted ||
-      sequence !== loadSequence ||
-      requestedKey !== currentMarketKey()
-  ) {
-    return
+    if (isRequestOutdated(sequence, requestedKey)) {
+      return
+    }
+
+    // On API error, retain the previous chart.
+    // The error banner informs the user about the failed switch.
+    if (market.error) {
+      return
+    }
+
+    // Commit the new market only after successful API completion.
+    displayCandles.value = market.candles
+    displayMarketKey.value = requestedKey
+
+    await nextTick()
+
+    if (isRequestOutdated(sequence, requestedKey)) {
+      return
+    }
+
+    // The chart resets its logical range when marketKey changes.
+    // This call ensures the newest candle is visible after the update.
+    if (displayCandles.value.length > 0) {
+      chartRef.value?.scrollToLatest()
+    }
+
+    // Start only the latest selected market's live connection.
+    market.startLive()
+  } finally {
+    if (sequence === loadSequence) {
+      isSwitchingMarket = false
+    }
   }
-
-  // Replace the displayed candles only after the new request
-  // has completed.
-  displayCandles.value = market.candles
-
-  await nextTick()
-
-  // Verify that the selected market has not changed again.
-  if (
-      isUnmounted ||
-      sequence !== loadSequence ||
-      requestedKey !== currentMarketKey()
-  ) {
-    return
-  }
-
-  // The chart component remains mounted. Move the existing
-  // chart viewport to the newest candle after replacing data.
-  if (displayCandles.value.length > 0) {
-    chartRef.value?.scrollToLatest()
-  }
-
-  // Start exactly one WebSocket connection for the latest market.
-  market.startLive()
 }
 
+/**
+ * Keep the display synchronized with history pagination
+ * and WebSocket candle-array replacements.
+ *
+ * During a market switch, only loadCurrentMarket is allowed
+ * to commit the new symbol's candles.
+ */
+watch(
+  () => market.candles,
+  candles => {
+    if (
+      isSwitchingMarket ||
+      market.loading ||
+      market.error
+    ) {
+      return
+    }
+
+    displayCandles.value = candles
+  },
+  { flush: 'post' },
+)
+
+/**
+ * One watcher handles both symbol and timeframe changes.
+ */
+watch(
+  () => [
+    market.exchange,
+    market.symbol,
+    market.timeframe,
+  ],
+  () => {
+    void loadCurrentMarket()
+  },
+  { flush: 'post' },
+)
+
 async function initialize(): Promise<void> {
-  // Load symbols independently; do not delay candle loading.
+  // Symbol loading should not block initial candle loading.
   void market.loadSymbols()
 
   await loadCurrentMarket()
@@ -157,40 +242,16 @@ async function initialize(): Promise<void> {
 
 function loadOlderCandles(): void {
   if (
-      market.loading ||
-      market.historyLoading ||
-      market.historyExhausted
+    market.loading ||
+    market.historyLoading ||
+    market.historyExhausted ||
+    isSwitchingMarket
   ) {
     return
   }
 
   void market.loadOlder()
 }
-
-// loadOlder(), sync() and refreshHistory() can replace the
-// candle array. Keep the chart's displayed array synchronized,
-// but never copy the temporary empty array during a market load.
-watch(
-    () => market.candles,
-    candles => {
-      if (!market.loading && candles.length > 0) {
-        displayCandles.value = candles
-      }
-    },
-    {flush: 'post'},
-)
-
-watch(
-    () => [
-      market.exchange,
-      market.symbol,
-      market.timeframe,
-    ],
-    () => {
-      void loadCurrentMarket()
-    },
-    {flush: 'post'},
-)
 
 function resetChart(): void {
   chartRef.value?.resetView()
@@ -210,15 +271,17 @@ defineExpose({
 })
 
 onMounted(() => {
+  isUnmounted = false
   void initialize()
 })
 
 onBeforeUnmount(() => {
   isUnmounted = true
 
-  // Invalidate any pending load operation.
+  // Invalidate all pending requests.
   loadSequence += 1
 
+  // Stop the active market connection.
   market.stopLive()
 })
 </script>
@@ -258,11 +321,11 @@ onBeforeUnmount(() => {
   max-width: calc(100% - 30px);
 
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
+  gap: 9px;
 
-  padding: 10px 16px;
+  padding: 11px 16px;
   border-radius: 6px;
 
   font-size: 12px;
@@ -270,18 +333,31 @@ onBeforeUnmount(() => {
 }
 
 .loading-message {
+  flex-direction: row;
+
   color: #d1d4dc;
   background: rgba(30, 34, 45, .94);
   border: 1px solid #343b4b;
 }
 
 .error-message {
-  flex-direction: column;
-
   color: #fff;
   background: #8e2633;
   border: 1px solid #b53c4b;
+
   line-height: 1.8;
+}
+
+.error-message small {
+  max-width: 330px;
+  color: rgba(255,255,255,.8);
+  overflow-wrap: anywhere;
+}
+
+.empty-message {
+  color: #d1d4dc;
+  background: rgba(30, 34, 45, .94);
+  border: 1px solid #343b4b;
 }
 
 .loader {

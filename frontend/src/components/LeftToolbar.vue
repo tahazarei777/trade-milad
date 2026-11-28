@@ -3,11 +3,11 @@
 
     <!-- Price Alert -->
     <button
-      v-for="plugin in alertPlugins"
-      :key="plugin.manifest.id"
-      class="tool-btn"
-      :title="plugin.manifest.title"
-      @click="togglePlugin(plugin)"
+        v-for="plugin in alertPlugins"
+        :key="plugin.manifest.id"
+        class="tool-btn"
+        :title="plugin.manifest.title"
+        @click="togglePlugin(plugin)"
     >
       {{ plugin.manifest.icon || '🔔' }}
     </button>
@@ -16,24 +16,24 @@
 
     <!-- Pointer -->
     <button
-      class="tool-btn"
-      :class="{ active: activeDrawingTool === null }"
-      title="اشاره‌گر"
-      @click="selectDrawingTool(null)"
+        class="tool-btn"
+        :class="{ active: activeDrawingTool === null }"
+        title="اشاره‌گر"
+        @click="selectDrawingTool(null)"
     >
       ↖
     </button>
 
     <!-- Categories -->
     <button
-      v-for="category in categories"
-      :key="category.id"
-      class="tool-btn category-trigger"
-      :class="{ active: activeCategory === category.id }"
-      :title="category.label"
-      :aria-expanded="activeCategory === category.id"
-      :disabled="!drawingPluginReady"
-      @click="toggleCategory(category.id)"
+        v-for="category in categories"
+        :key="category.id"
+        class="tool-btn category-trigger"
+        :class="{ active: activeCategory === category.id }"
+        :title="category.label"
+        :aria-expanded="activeCategory === category.id"
+        :disabled="!drawingPluginReady"
+        @click="toggleCategory(category.id)"
     >
       {{ category.icon }}
     </button>
@@ -42,12 +42,12 @@
 
     <!-- Other Plugins -->
     <button
-      v-for="plugin in otherPlugins"
-      :key="plugin.manifest.id"
-      class="tool-btn"
-      :class="{ active: isPluginEnabled(plugin) }"
-      :title="plugin.manifest.title"
-      @click="togglePlugin(plugin)"
+        v-for="plugin in otherPlugins"
+        :key="plugin.manifest.id"
+        class="tool-btn"
+        :class="{ active: isPluginEnabled(plugin) }"
+        :title="plugin.manifest.title"
+        @click="togglePlugin(plugin)"
     >
       {{ plugin.manifest.icon || '🧩' }}
     </button>
@@ -58,9 +58,9 @@
 
     <!-- Category Content -->
     <div
-      v-if="selectedCategory"
-      class="category-popover"
-      @click.stop
+        v-if="selectedCategory"
+        class="category-popover"
+        @click.stop
     >
       <header class="popover-header">
         <strong>{{ selectedCategory.label }}</strong>
@@ -71,12 +71,12 @@
 
       <div class="popover-content">
         <button
-          v-for="item in selectedCategory.items"
-          :key="item.id"
-          class="category-item"
-          :class="{ active: isItemActive(item) }"
-          :disabled="!drawingPluginReady"
-          @click="handleCategoryItem(item)"
+            v-for="item in selectedCategory.items"
+            :key="item.id"
+            class="category-item"
+            :class="{ active: isItemActive(item) }"
+            :disabled="!drawingPluginReady"
+            @click="handleCategoryItem(item)"
         >
           <span class="item-icon">{{ item.icon }}</span>
 
@@ -85,22 +85,22 @@
           </span>
 
           <span
-            v-if="item.kind === 'action' && item.action === 'toggle-keep-drawing'"
-            class="item-status"
+              v-if="item.kind === 'action' && item.action === 'toggle-keep-drawing'"
+              class="item-status"
           >
             {{ keepDrawing ? 'روشن' : 'خاموش' }}
           </span>
 
           <span
-            v-if="item.kind === 'action' && item.action === 'cycle-magnet'"
-            class="item-status"
+              v-if="item.kind === 'action' && item.action === 'cycle-magnet'"
+              class="item-status"
           >
             {{ magnetLabel }}
           </span>
 
           <span
-            v-if="item.kind === 'action' && item.action === 'toggle-object-tree'"
-            class="item-status"
+              v-if="item.kind === 'action' && item.action === 'toggle-object-tree'"
+              class="item-status"
           >
             {{ objectTreeOpen ? 'باز' : 'بسته' }}
           </span>
@@ -114,33 +114,22 @@
 <script setup lang="ts">
 import axios from 'axios'
 
-import {
-  computed,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  watch,
-} from 'vue'
+import {computed, onBeforeUnmount, onMounted, ref, watch,} from 'vue'
 
-import {
-  tools,
-  loadPlugins,
-  type LoadedTool,
-  type PluginContext,
-} from '../plugins/plugin_loader'
+import {type LoadedTool, loadPlugins, type PluginContext, tools,} from '../plugins/plugin_loader'
 
-import { useChartContextStore } from '../stores/chart_context_store'
-import { useMarketStore } from '../stores/market_store'
+import {useChartContextStore} from '../stores/chart_context_store'
+import {useMarketStore} from '../stores/market_store'
 
 const DRAWING_PLUGIN_ID = 'drawing-tools'
 
 type DrawingAction =
-  | 'undo'
-  | 'redo'
-  | 'toggle-keep-drawing'
-  | 'cycle-magnet'
-  | 'toggle-object-tree'
-  | 'clear-all'
+    | 'undo'
+    | 'redo'
+    | 'toggle-keep-drawing'
+    | 'cycle-magnet'
+    | 'toggle-object-tree'
+    | 'clear-all'
 
 interface DrawingToolItem {
   kind: 'tool'
@@ -179,14 +168,14 @@ const categories: ToolbarCategory[] = [
     label: 'خطوط و روندها',
     icon: '⌁',
     items: [
-      { kind: 'tool', id: 'line', label: 'خط', icon: '／' },
-      { kind: 'tool', id: 'segment', label: 'پاره‌خط', icon: '╱' },
-      { kind: 'tool', id: 'trend_line', label: 'خط روند', icon: '⌁' },
-      { kind: 'tool', id: 'ray', label: 'نیم‌خط', icon: '↗' },
-      { kind: 'tool', id: 'horizontal_ray', label: 'نیم‌خط افقی', icon: '⟶' },
-      { kind: 'tool', id: 'horizontal_line', label: 'خط افقی', icon: '―' },
-      { kind: 'tool', id: 'vertical_line', label: 'خط عمودی', icon: '│' },
-      { kind: 'tool', id: 'cross_line', label: 'خط متقاطع', icon: '＋' },
+      {kind: 'tool', id: 'line', label: 'خط', icon: '／'},
+      {kind: 'tool', id: 'segment', label: 'پاره‌خط', icon: '╱'},
+      {kind: 'tool', id: 'trend_line', label: 'خط روند', icon: '⌁'},
+      {kind: 'tool', id: 'ray', label: 'نیم‌خط', icon: '↗'},
+      {kind: 'tool', id: 'horizontal_ray', label: 'نیم‌خط افقی', icon: '⟶'},
+      {kind: 'tool', id: 'horizontal_line', label: 'خط افقی', icon: '―'},
+      {kind: 'tool', id: 'vertical_line', label: 'خط عمودی', icon: '│'},
+      {kind: 'tool', id: 'cross_line', label: 'خط متقاطع', icon: '＋'},
     ],
   },
 
@@ -195,9 +184,9 @@ const categories: ToolbarCategory[] = [
     label: 'اندازه‌گیری',
     icon: '↔',
     items: [
-      { kind: 'tool', id: 'measure', label: 'اندازه‌گیری', icon: '↔' },
-      { kind: 'tool', id: 'price_range', label: 'محدوده قیمت', icon: '↕' },
-      { kind: 'tool', id: 'date_range', label: 'محدوده زمانی', icon: '▥' },
+      {kind: 'tool', id: 'measure', label: 'اندازه‌گیری', icon: '↔'},
+      {kind: 'tool', id: 'price_range', label: 'محدوده قیمت', icon: '↕'},
+      {kind: 'tool', id: 'date_range', label: 'محدوده زمانی', icon: '▥'},
       {
         kind: 'tool',
         id: 'date_price_range',
@@ -308,7 +297,7 @@ const magnetMode = ref<'off' | 'weak' | 'strong'>('off')
 const objectTreeOpen = ref(false)
 
 const pendingDrawingTool = ref<string | null | undefined>(
-  undefined,
+    undefined,
 )
 
 const magnetLabel = computed(() => {
@@ -322,25 +311,25 @@ const magnetLabel = computed(() => {
 })
 
 const selectedCategory = computed(() =>
-  categories.find(
-    category => category.id === activeCategory.value,
-  ) ?? null,
+    categories.find(
+        category => category.id === activeCategory.value,
+    ) ?? null,
 )
 
 const alertPlugins = computed(() =>
-  tools.value.filter(
-    plugin => plugin.manifest.id === 'price-alert',
-  ),
+    tools.value.filter(
+        plugin => plugin.manifest.id === 'price-alert',
+    ),
 )
 
 const otherPlugins = computed(() =>
-  tools.value.filter(plugin =>
-    plugin.manifest.id !== DRAWING_PLUGIN_ID &&
-    plugin.manifest.id !== 'price-alert' &&
-    plugin.manifest.placement !== 'none' &&
-    plugin.manifest.placement !== 'topbar' &&
-    plugin.manifest.placement !== 'panel',
-  ),
+    tools.value.filter(plugin =>
+        plugin.manifest.id !== DRAWING_PLUGIN_ID &&
+        plugin.manifest.id !== 'price-alert' &&
+        plugin.manifest.placement !== 'none' &&
+        plugin.manifest.placement !== 'topbar' &&
+        plugin.manifest.placement !== 'panel',
+    ),
 )
 
 interface ActiveInstance {
@@ -356,13 +345,23 @@ const ALWAYS_ACTIVE = new Set([
 
 const activeInstances = new Map<string, ActiveInstance>()
 
+function getPluginMarketKey(pluginId: string): string {
+  const symbolKey = `${market.exchange}|${market.symbol}`
+
+  if (pluginId === DRAWING_PLUGIN_ID) {
+    return symbolKey
+  }
+
+  return `${symbolKey}|${market.timeframe}`
+}
+
 let reconciliation = Promise.resolve()
 let unmounted = false
 
 function isPluginEnabled(plugin: LoadedTool): boolean {
   return (
-    ALWAYS_ACTIVE.has(plugin.manifest.id) ||
-    enabledIds.value.includes(plugin.manifest.id)
+      ALWAYS_ACTIVE.has(plugin.manifest.id) ||
+      enabledIds.value.includes(plugin.manifest.id)
   )
 }
 
@@ -388,16 +387,16 @@ function isItemActive(item: CategoryItem): boolean {
 
 function toggleCategory(categoryId: string): void {
   activeCategory.value =
-    activeCategory.value === categoryId
-      ? null
-      : categoryId
+      activeCategory.value === categoryId
+          ? null
+          : categoryId
 }
 
 function dispatchDrawingTool(toolId: string | null): void {
   window.dispatchEvent(
-    new CustomEvent('trade:drawing-tool-select', {
-      detail: { toolId },
-    }),
+      new CustomEvent('trade:drawing-tool-select', {
+        detail: {toolId},
+      }),
   )
 }
 
@@ -417,9 +416,9 @@ function dispatchDrawingAction(action: DrawingAction): void {
   if (!drawingPluginReady.value) return
 
   window.dispatchEvent(
-    new CustomEvent('trade:drawing-action', {
-      detail: { action },
-    }),
+      new CustomEvent('trade:drawing-action', {
+        detail: {action},
+      }),
   )
 }
 
@@ -434,7 +433,7 @@ function handleCategoryItem(item: CategoryItem): void {
 
 function handleDrawingControlsState(event: Event): void {
   const customEvent =
-    event as CustomEvent<DrawingControlsState>
+      event as CustomEvent<DrawingControlsState>
 
   const state = customEvent.detail
 
@@ -448,14 +447,14 @@ function handleDrawingControlsState(event: Event): void {
 
 watch(drawingPluginReady, ready => {
   if (
-    !ready ||
-    pendingDrawingTool.value === undefined
+      !ready ||
+      pendingDrawingTool.value === undefined
   ) {
     return
   }
 
   dispatchDrawingTool(
-    pendingDrawingTool.value,
+      pendingDrawingTool.value,
   )
 
   pendingDrawingTool.value = undefined
@@ -467,22 +466,22 @@ function handleOutsidePointer(event: PointerEvent): void {
   if (!(target instanceof Element)) return
 
   if (
-    !target.closest('.category-popover') &&
-    !target.closest('.category-trigger')
+      !target.closest('.category-popover') &&
+      !target.closest('.category-trigger')
   ) {
     activeCategory.value = null
   }
 }
 
 function showNotification(
-  title: string,
-  message: string,
-  level: 'info' | 'success' | 'warning' | 'error' = 'info',
+    title: string,
+    message: string,
+    level: 'info' | 'success' | 'warning' | 'error' = 'info',
 ): void {
   window.dispatchEvent(
-    new CustomEvent('trade:plugin-notification', {
-      detail: { title, message, level },
-    }),
+      new CustomEvent('trade:plugin-notification', {
+        detail: {title, message, level},
+      }),
   )
 }
 
@@ -515,19 +514,18 @@ function buildContext(pluginId: string): {
     get lastPrice() {
       const candles = market.candles
       return candles.length
-        ? candles[candles.length - 1].close
-        : null
+          ? candles[candles.length - 1].close
+          : null
     },
   }
 
-  const marketKey =
-    `${market.exchange}|${market.symbol}|${market.timeframe}`
+  const marketKey = getPluginMarketKey(pluginId)
 
   const disposers = new Set<() => void>()
   let disposed = false
 
   const registerDisposer = (
-    callback: () => void,
+      callback: () => void,
   ): (() => void) => {
     if (disposed) {
       callback()
@@ -551,35 +549,35 @@ function buildContext(pluginId: string): {
 
     logger: {
       debug: (...args) =>
-        console.debug(`[plugin:${pluginId}]`, ...args),
+          console.debug(`[plugin:${pluginId}]`, ...args),
 
       info: (...args) =>
-        console.info(`[plugin:${pluginId}]`, ...args),
+          console.info(`[plugin:${pluginId}]`, ...args),
 
       warn: (...args) =>
-        console.warn(`[plugin:${pluginId}]`, ...args),
+          console.warn(`[plugin:${pluginId}]`, ...args),
 
       error: (...args) =>
-        console.error(`[plugin:${pluginId}]`, ...args),
+          console.error(`[plugin:${pluginId}]`, ...args),
     },
 
     onMarketUpdate(callback) {
       const stop = watch(
-        () => {
-          const candles = market.candles
+          () => {
+            const candles = market.candles
 
-          return candles.length
-            ? candles[candles.length - 1]
-            : null
-        },
+            return candles.length
+                ? candles[candles.length - 1]
+                : null
+          },
 
-        (candle, previous) => {
-          if (!disposed && candle) {
-            callback(candle, previous ?? null)
-          }
-        },
+          (candle, previous) => {
+            if (!disposed && candle) {
+              callback(candle, previous ?? null)
+            }
+          },
 
-        { flush: 'sync' },
+          {flush: 'sync'},
       )
 
       const unregister = registerDisposer(stop)
@@ -609,8 +607,8 @@ function buildContext(pluginId: string): {
         callback()
       } catch (error) {
         console.error(
-          `[plugin:${pluginId}] cleanup failed`,
-          error,
+            `[plugin:${pluginId}] cleanup failed`,
+            error,
         )
       }
     }
@@ -618,7 +616,7 @@ function buildContext(pluginId: string): {
     disposers.clear()
   }
 
-  return { context, dispose, marketKey }
+  return {context, dispose, marketKey}
 }
 
 async function disposePlugin(pluginId: string): Promise<void> {
@@ -635,24 +633,26 @@ async function disposePlugin(pluginId: string): Promise<void> {
 
   try {
     await instance.plugin.module.deactivate?.(
-      instance.context,
+        instance.context,
     )
   } catch (error) {
     console.error(
-      `[plugins] deactivate failed: ${pluginId}`,
-      error,
+        `[plugins] deactivate failed: ${pluginId}`,
+        error,
     )
   } finally {
     instance.disposeContext()
   }
 }
 
+
 async function reconcilePlugins(): Promise<void> {
   const desired = new Set(enabledIds.value)
 
+  // Drawing Tools stays active while timeframe changes.
   for (const id of ALWAYS_ACTIVE) {
     if (
-      tools.value.some(plugin => plugin.manifest.id === id)
+        tools.value.some(plugin => plugin.manifest.id === id)
     ) {
       desired.add(id)
     }
@@ -662,16 +662,15 @@ async function reconcilePlugins(): Promise<void> {
   const currentSeries = ctxStore.series
   const currentContainer = ctxStore.container
 
-  const currentMarketKey =
-    `${market.exchange}|${market.symbol}|${market.timeframe}`
-
+  // Dispose only when the actual plugin context or its
+  // relevant market identity has changed.
   for (const [pluginId, instance] of activeInstances) {
     const stale =
-      !currentChart ||
-      instance.context.chart !== currentChart ||
-      instance.context.series !== currentSeries ||
-      instance.context.container !== currentContainer ||
-      instance.marketKey !== currentMarketKey
+        !currentChart ||
+        instance.context.chart !== currentChart ||
+        instance.context.series !== currentSeries ||
+        instance.context.container !== currentContainer ||
+        instance.marketKey !== getPluginMarketKey(pluginId)
 
     if (!desired.has(pluginId) || stale) {
       await disposePlugin(pluginId)
@@ -679,10 +678,10 @@ async function reconcilePlugins(): Promise<void> {
   }
 
   if (
-    !currentChart ||
-    !currentSeries ||
-    !currentContainer ||
-    unmounted
+      !currentChart ||
+      !currentSeries ||
+      !currentContainer ||
+      unmounted
   ) {
     return
   }
@@ -691,7 +690,7 @@ async function reconcilePlugins(): Promise<void> {
     if (activeInstances.has(pluginId)) continue
 
     const plugin = tools.value.find(
-      item => item.manifest.id === pluginId,
+        item => item.manifest.id === pluginId,
     )
 
     if (!plugin) continue
@@ -701,14 +700,14 @@ async function reconcilePlugins(): Promise<void> {
     try {
       await plugin.module.activate(built.context)
 
+      // Use the same identity function used during activation.
       const stillCurrent =
-        !unmounted &&
-        desired.has(pluginId) &&
-        ctxStore.chart === built.context.chart &&
-        ctxStore.series === built.context.series &&
-        ctxStore.container === built.context.container &&
-        `${market.exchange}|${market.symbol}|${market.timeframe}` ===
-          built.marketKey
+          !unmounted &&
+          desired.has(pluginId) &&
+          ctxStore.chart === built.context.chart &&
+          ctxStore.series === built.context.series &&
+          ctxStore.container === built.context.container &&
+          getPluginMarketKey(pluginId) === built.marketKey
 
       if (!stillCurrent) {
         await plugin.module.deactivate?.(built.context)
@@ -726,6 +725,7 @@ async function reconcilePlugins(): Promise<void> {
       if (pluginId === DRAWING_PLUGIN_ID) {
         drawingPluginReady.value = true
       }
+
     } catch (error) {
       try {
         await plugin.module.deactivate?.(built.context)
@@ -737,18 +737,18 @@ async function reconcilePlugins(): Promise<void> {
 
       if (!ALWAYS_ACTIVE.has(pluginId)) {
         enabledIds.value =
-          enabledIds.value.filter(id => id !== pluginId)
+            enabledIds.value.filter(id => id !== pluginId)
       }
 
       console.error(
-        `[plugins] activate failed: ${pluginId}`,
-        error,
+          `[plugins] activate failed: ${pluginId}`,
+          error,
       )
 
       showNotification(
-        'خطای پلاگین',
-        `فعال‌سازی «${plugin.manifest.title}» ناموفق بود.`,
-        'error',
+          'خطای پلاگین',
+          `فعال‌سازی «${plugin.manifest.title}» ناموفق بود.`,
+          'error',
       )
     }
   }
@@ -756,10 +756,10 @@ async function reconcilePlugins(): Promise<void> {
 
 function scheduleReconciliation(): void {
   reconciliation = reconciliation
-    .then(reconcilePlugins)
-    .catch(error => {
-      console.error('[plugins] manager error', error)
-    })
+      .then(reconcilePlugins)
+      .catch(error => {
+        console.error('[plugins] manager error', error)
+      })
 }
 
 function togglePlugin(plugin: LoadedTool): void {
@@ -772,24 +772,24 @@ function togglePlugin(plugin: LoadedTool): void {
 
   if (enabledIds.value.includes(pluginId)) {
     enabledIds.value =
-      enabledIds.value.filter(id => id !== pluginId)
+        enabledIds.value.filter(id => id !== pluginId)
   } else {
     const mode =
-      plugin.manifest.activation_mode || 'exclusive'
+        plugin.manifest.activation_mode || 'exclusive'
 
     if (mode === 'exclusive') {
       const exclusiveIds = new Set(
-        tools.value
-          .filter(
-            item =>
-              (item.manifest.activation_mode || 'exclusive') ===
-              'exclusive',
-          )
-          .map(item => item.manifest.id),
+          tools.value
+              .filter(
+                  item =>
+                      (item.manifest.activation_mode || 'exclusive') ===
+                      'exclusive',
+              )
+              .map(item => item.manifest.id),
       )
 
       enabledIds.value = enabledIds.value.filter(
-        id => !exclusiveIds.has(id),
+          id => !exclusiveIds.has(id),
       )
     }
 
@@ -800,29 +800,29 @@ function togglePlugin(plugin: LoadedTool): void {
 }
 
 watch(
-  () => [
-    ctxStore.chart,
-    ctxStore.series,
-    ctxStore.container,
-    market.exchange,
-    market.symbol,
-    market.timeframe,
-    tools.value,
-    enabledIds.value,
-  ],
-  scheduleReconciliation,
-  { flush: 'post' },
+    () => [
+      ctxStore.chart,
+      ctxStore.series,
+      ctxStore.container,
+      market.exchange,
+      market.symbol,
+      market.timeframe,
+      tools.value,
+      enabledIds.value,
+    ],
+    scheduleReconciliation,
+    {flush: 'post'},
 )
 
 onMounted(async () => {
   window.addEventListener(
-    'trade:drawing-controls-state',
-    handleDrawingControlsState,
+      'trade:drawing-controls-state',
+      handleDrawingControlsState,
   )
 
   window.addEventListener(
-    'pointerdown',
-    handleOutsidePointer,
+      'pointerdown',
+      handleOutsidePointer,
   )
 
   loading.value = true
@@ -841,13 +841,13 @@ onBeforeUnmount(() => {
   unmounted = true
 
   window.removeEventListener(
-    'trade:drawing-controls-state',
-    handleDrawingControlsState,
+      'trade:drawing-controls-state',
+      handleDrawingControlsState,
   )
 
   window.removeEventListener(
-    'pointerdown',
-    handleOutsidePointer,
+      'pointerdown',
+      handleOutsidePointer,
   )
 
   enabledIds.value = []

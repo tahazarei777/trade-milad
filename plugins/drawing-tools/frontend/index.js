@@ -38,6 +38,7 @@ const clone = value => JSON.parse(JSON.stringify(value))
 const finite = value => typeof value === 'number' && Number.isFinite(value)
 const toolById = id => TOOLS.find(tool => tool.id === id)
 const formatPrice = value => Number(value).toLocaleString('en-US', {maximumFractionDigits: 8})
+const activeSessions = new WeakMap()
 
 function element(tag, className, text) {
     const node = document.createElement(tag)
@@ -395,49 +396,266 @@ export default {
             return {first: data[0], last: data[data.length - 1]}
         }
 
-        function timeAtLogical(logical) {
-            const bounds = dataBounds()
-            if (!bounds) return null
-            const scale = chart.timeScale()
-            const firstIndex = scale.timeToIndex(bounds.first.time, true)
-            const lastIndex = scale.timeToIndex(bounds.last.time, true)
-            if (firstIndex === null || lastIndex === null) return null
-            // dataByIndex(NearestLeft) returns the last bar even beyond the last
-            // candle. Extrapolate the future/past whitespace before using that lookup.
-            if (logical > lastIndex) return shiftByBars(normalizeTime(bounds.last.time), Math.round(logical - lastIndex), market.timeframe)
-            if (logical < firstIndex) return shiftByBars(normalizeTime(bounds.first.time), Math.round(logical - firstIndex), market.timeframe)
-            const index = Math.round(logical)
-            const bar = series.dataByIndex(index, -1) || series.dataByIndex(index, 1)
-            return bar ? normalizeTime(bar.time) : null
+        function fractionalMonthDistance(fromSeconds, toSeconds) {
+            if (fromSeconds === toSeconds) return 0
+
+            let whole = monthDistance(fromSeconds, toSeconds)
+
+            let anchor = shiftByBars(
+                fromSeconds,
+                whole,
+                '1M'
+            )
+
+            if (toSeconds >= fromSeconds) {
+                if (anchor > toSeconds) {
+                    whole -= 1
+                }
+
+                const lower = shiftByBars(
+                    fromSeconds,
+                    whole,
+                    '1M'
+                )
+
+                const upper = shiftByBars(
+                    fromSeconds,
+                    whole + 1,
+                    '1M'
+                )
+
+                return whole + (toSeconds - lower) / (upper - lower)
+            }
+
+            if (anchor < toSeconds) {
+                whole += 1
+            }
+
+            const lower = shiftByBars(
+                fromSeconds,
+                whole - 1,
+                '1M'
+            )
+
+            const upper = shiftByBars(
+                fromSeconds,
+                whole,
+                '1M'
+            )
+
+            return (whole - 1) + (toSeconds - lower) / (upper - lower)
         }
 
-        function timeToX(time) {
-            const scale = chart.timeScale()
-            const direct = scale.timeToCoordinate(time)
-            if (direct !== null && finite(direct)) return direct
-            const bounds = dataBounds()
-            if (!bounds) return null
-            const firstTime = normalizeTime(bounds.first.time), lastTime = normalizeTime(bounds.last.time)
-            const firstIndex = scale.timeToIndex(bounds.first.time, true)
-            const lastIndex = scale.timeToIndex(bounds.last.time, true)
-            if (firstIndex === null || lastIndex === null) return null
-            let logical
-            if (time > lastTime) {
-                const step = market.timeframe === '1M'
-                    ? monthDistance(lastTime, time)
-                    : (time - lastTime) / timeframeSeconds(market.timeframe)
-                logical = lastIndex + step
-            } else if (time < firstTime) {
-                const step = market.timeframe === '1M'
-                    ? monthDistance(firstTime, time)
-                    : (time - firstTime) / timeframeSeconds(market.timeframe)
-                logical = firstIndex + step
-            } else {
-                const nearest = scale.timeToIndex(time, true)
-                if (nearest === null) return null
-                logical = nearest
+        function barsBetweenTimes(from, to, timeframe) {
+            if (timeframe === '1M') {
+                return fractionalMonthDistance(from, to)
             }
-            const coordinate = scale.logicalToCoordinate(logical)
+
+            return (to - from) / timeframeSeconds(timeframe)
+        }
+
+        function shiftByFractionalBars(timestamp, bars, timeframe) {
+            const whole = Math.floor(bars)
+            const fraction = bars - whole
+
+            const lower = shiftByBars(
+                timestamp,
+                whole,
+                timeframe
+            )
+
+            if (fraction === 0) {
+                return lower
+            }
+
+            const upper = shiftByBars(
+                timestamp,
+                whole + 1,
+                timeframe
+            )
+
+            return lower + (upper - lower) * fraction
+        }
+
+        /**
+         * Convert a fractional logical index to its real market timestamp.
+         * Never round the logical position to the nearest candle.
+         */
+        function timeAtLogical(logical) {
+            if (!finite(logical)) return null
+
+            const data = series.data()
+
+            if (!data.length) return null
+
+            const scale = chart.timeScale()
+
+            const firstTime = normalizeTime(data[0].time)
+            const lastTime = normalizeTime(data[data.length - 1].time)
+
+            if (firstTime === null || lastTime === null) {
+                return null
+            }
+
+            const firstIndex = scale.timeToIndex(data[0].time, true)
+            const lastIndex = scale.timeToIndex(data[data.length - 1].time, true)
+
+            if (firstIndex === null || lastIndex === null) {
+                return null
+            }
+
+            // Extrapolate into the future or past without rounding.
+            if (logical < firstIndex) {
+                return shiftByFractionalBars(
+                    firstTime,
+                    logical - firstIndex,
+                    market.timeframe
+                )
+            }
+
+            if (logical > lastIndex) {
+                return shiftByFractionalBars(
+                    lastTime,
+                    logical - lastIndex,
+                    market.timeframe
+                )
+            }
+
+            const lowerIndex = Math.floor(logical)
+            const upperIndex = Math.ceil(logical)
+
+            const lower = series.dataByIndex(lowerIndex, -1)
+            const upper = series.dataByIndex(upperIndex, 1)
+
+            if (!lower) {
+                return upper ? normalizeTime(upper.time) : null
+            }
+
+            const lowerTime = normalizeTime(lower.time)
+
+            if (lowerTime === null) return null
+
+            if (!upper || lowerIndex === upperIndex) {
+                return lowerTime
+            }
+
+            const upperTime = normalizeTime(upper.time)
+
+            if (upperTime === null) return null
+
+            const fraction =
+                (logical - lowerIndex) /
+                (upperIndex - lowerIndex)
+
+            return lowerTime + (upperTime - lowerTime) * fraction
+        }
+
+        /**
+         * Convert an absolute market timestamp into a fractional logical index.
+         *
+         * This is important when an anchor was created on 1m but is displayed
+         * on 15m, 1h or another timeframe.
+         */
+        function logicalAtTime(time) {
+            if (!finite(time)) return null
+
+            const data = series.data()
+
+            if (!data.length) return null
+
+            const scale = chart.timeScale()
+
+            const firstTime = normalizeTime(data[0].time)
+            const lastTime = normalizeTime(data[data.length - 1].time)
+
+            if (firstTime === null || lastTime === null) {
+                return null
+            }
+
+            const firstIndex = scale.timeToIndex(data[0].time, true)
+            const lastIndex = scale.timeToIndex(data[data.length - 1].time, true)
+
+            if (firstIndex === null || lastIndex === null) {
+                return null
+            }
+
+            if (time < firstTime) {
+                return firstIndex + barsBetweenTimes(
+                    firstTime,
+                    time,
+                    market.timeframe
+                )
+            }
+
+            if (time > lastTime) {
+                return lastIndex + barsBetweenTimes(
+                    lastTime,
+                    time,
+                    market.timeframe
+                )
+            }
+
+            // Find the two candle timestamps surrounding the saved anchor.
+            let low = 0
+            let high = data.length - 1
+
+            while (low <= high) {
+                const middle = Math.floor((low + high) / 2)
+                const middleTime = normalizeTime(data[middle].time)
+
+                if (middleTime === null) {
+                    return null
+                }
+
+                if (middleTime === time) {
+                    return scale.timeToIndex(data[middle].time, true)
+                }
+
+                if (middleTime < time) {
+                    low = middle + 1
+                } else {
+                    high = middle - 1
+                }
+            }
+
+            const left = data[Math.max(0, high)]
+            const right = data[Math.min(data.length - 1, low)]
+
+            if (!left || !right) return null
+
+            const leftTime = normalizeTime(left.time)
+            const rightTime = normalizeTime(right.time)
+
+            if (
+                leftTime === null ||
+                rightTime === null ||
+                rightTime === leftTime
+            ) {
+                return null
+            }
+
+            const leftIndex = scale.timeToIndex(left.time, true)
+            const rightIndex = scale.timeToIndex(right.time, true)
+
+            if (leftIndex === null || rightIndex === null) {
+                return null
+            }
+
+            const fraction = (time - leftTime) / (rightTime - leftTime)
+
+            return leftIndex + (rightIndex - leftIndex) * fraction
+        }
+
+        /**
+         * Convert a saved market timestamp to an X coordinate.
+         */
+        function timeToX(time) {
+            const logical = logicalAtTime(time)
+
+            if (logical === null) return null
+
+            const coordinate = chart.timeScale().logicalToCoordinate(logical)
+
             return coordinate === null ? null : coordinate
         }
 
@@ -706,12 +924,14 @@ export default {
         // ----- Debounced, serialized persistence -----
         function payloadFor(item) {
             return {
-                exchange: market.exchange,
-                symbol: market.symbol,
-                timeframe: market.timeframe,
+                exchange: item.exchange || market.exchange,
+                symbol: item.symbol || market.symbol,
+                timeframe: item.timeframe || market.timeframe,
+
                 tool_id: item.tool_id,
                 geometry: item.geometry,
                 style: item.style || DEFAULT_STYLE,
+
                 is_visible: item.is_visible !== false,
                 is_locked: item.is_locked === true,
                 z_index: item.z_index || 0,
@@ -732,65 +952,165 @@ export default {
 
         async function persistLatest(item) {
             const key = item.localId
+
             let state = saveStates.get(key)
+
             if (!state) {
-                state = {running: false, promise: null};
+                state = {
+                    running: false,
+                    promise: null,
+                }
+
                 saveStates.set(key, state)
             }
-            if (state.running) return state.promise
+
+            if (state.running) {
+                return state.promise
+            }
+
             state.running = true
+
             state.promise = (async () => {
                 try {
-                    let savedRevision = -1
+                    let savedRevision = item.savedRevision || 0
+
                     do {
                         const revision = item.revision || 0
                         const snapshot = clone(item)
+
                         const isNew = !snapshot.id
-                        let response = await fetch(isNew ? '/api/drawings' : `/api/drawings/${snapshot.id}`, {
-                            method: isNew ? 'POST' : 'PATCH',
-                            headers: {'Content-Type': 'application/json'},
-                            body: JSON.stringify(isNew ? payloadFor(snapshot) : {
-                                geometry: snapshot.geometry,
-                                style: snapshot.style,
-                                is_visible: snapshot.is_visible,
-                                is_locked: snapshot.is_locked,
-                                z_index: snapshot.z_index,
-                            }),
-                        })
+
+                        let response = await fetch(
+                            isNew
+                                ? '/api/drawings'
+                                : `/api/drawings/${snapshot.id}`,
+                            {
+                                method: isNew ? 'POST' : 'PATCH',
+
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                },
+
+                                body: JSON.stringify(
+                                    isNew
+                                        ? payloadFor(snapshot)
+                                        : {
+                                            geometry: snapshot.geometry,
+                                            style: snapshot.style,
+                                            is_visible: snapshot.is_visible,
+                                            is_locked: snapshot.is_locked,
+                                            z_index: snapshot.z_index,
+                                        }
+                                ),
+                            }
+                        )
+
                         if (!isNew && response.status === 404) {
                             response = await fetch('/api/drawings', {
                                 method: 'POST',
-                                headers: {'Content-Type': 'application/json'},
+
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                },
+
                                 body: JSON.stringify(payloadFor(snapshot)),
                             })
                         }
-                        if (!response.ok) throw new Error(`${response.status} ${await response.text()}`)
+
+                        if (!response.ok) {
+                            throw new Error(
+                                `${response.status} ${await response.text()}`
+                            )
+                        }
+
                         if (isNew || response.status === 201) {
                             const saved = await response.json()
-                            item.id = saved.id;
-                            item.created_at = saved.created_at;
+
+                            item.id = saved.id
+                            item.created_at = saved.created_at
                             item.updated_at = saved.updated_at
+
                             for (const frame of history) {
-                                const historic = frame.find(entry => entry.localId === key)
-                                if (historic && !historic.id) historic.id = saved.id
+                                const historic = frame.find(
+                                    entry => entry.localId === key
+                                )
+
+                                if (historic && !historic.id) {
+                                    historic.id = saved.id
+                                }
                             }
                         }
+
+                        // Only mark the exact successfully saved revision as saved.
                         savedRevision = revision
-                    } while ((item.revision || 0) > savedRevision && !destroyed)
+                        item.savedRevision = revision
+
+                    } while (
+                        (item.revision || 0) > savedRevision &&
+                        !destroyed
+                        )
+
                     showToast('ترسیم ذخیره شد')
+
                 } catch (error) {
                     logger.error('[drawing-tools] save failed', error)
-                    notify('ابزارهای رسم', 'ذخیره ترسیم ناموفق بود؛ جدول drawings و API را بررسی کن.', 'error')
+
+                    notify(
+                        'ابزارهای رسم',
+                        'ذخیره ترسیم ناموفق بود؛ اتصال API و جدول drawings را بررسی کن.',
+                        'error'
+                    )
+
                     showToast('ذخیره ناموفق بود؛ ترسیم محلی باقی ماند')
+
                 } finally {
                     state.running = false
                     state.promise = null
-                    if (!destroyed && (item.revision || 0) > (item.savedRevision || 0)) {
-                        item.savedRevision = item.revision || 0
-                    }
+
+                    // Do not mark an unsuccessful revision as saved.
                 }
             })()
+
             return state.promise
+        }
+
+        async function flushPendingSaves() {
+            const pending = new Map()
+
+            // Stop all debounce timers and collect their drawings.
+            for (const [key, timer] of saveTimers) {
+                clearTimeout(timer)
+                saveTimers.delete(key)
+
+                const item = drawings.find(
+                    value => value.localId === key
+                )
+
+                if (item) {
+                    pending.set(key, item)
+                }
+            }
+
+            // Also include already-running or unsaved requests.
+            for (const item of drawings) {
+                const revision = item.revision || 0
+                const savedRevision = item.savedRevision || 0
+                const state = saveStates.get(item.localId)
+
+                if (
+                    revision > savedRevision ||
+                    state?.running
+                ) {
+                    pending.set(item.localId, item)
+                }
+            }
+
+            // Wait until all current save operations complete.
+            await Promise.all(
+                Array.from(pending.values()).map(
+                    item => persistLatest(item)
+                )
+            )
         }
 
         async function loadDrawings() {
@@ -1015,11 +1335,29 @@ export default {
                 }
             }
             const item = {
+                exchange: market.exchange,
+                symbol: market.symbol,
+                timeframe: '*',
+
                 localId: `local-${crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`}`,
+
                 tool_id: tool.id,
-                geometry: {version: 1, points: clone(points), ...(textValue ? {text: textValue} : {})},
-                style: {...DEFAULT_STYLE}, is_visible: true, is_locked: false,
-                z_index: drawings.length, revision: 1,
+
+                geometry: {
+                    version: 1,
+                    points: clone(points),
+                    ...(textValue ? {text: textValue} : {})
+                },
+
+                style: {...DEFAULT_STYLE},
+
+                is_visible: true,
+                is_locked: false,
+
+                z_index: drawings.length,
+
+                revision: 1,
+                savedRevision: 0,
             }
             drawings.push(item);
             selectedId = item.localId;
@@ -1690,10 +2028,22 @@ export default {
         chart.timeScale().subscribeVisibleTimeRangeChange(requestRender)
         chart.timeScale().subscribeSizeChange(requestRender)
         emitDrawingControlsState()
+        activeSessions.set(context, {
+            flushPendingSaves,
+        })
         context.onDispose(cleanup)
         return cleanup
     },
 
-    deactivate() {
+    async deactivate(context) {
+        const session = activeSessions.get(context)
+
+        if (!session) return
+
+        try {
+            await session.flushPendingSaves()
+        } finally {
+            activeSessions.delete(context)
+        }
     },
 }
