@@ -550,12 +550,7 @@ export default {
             return lowerTime + (upperTime - lowerTime) * fraction
         }
 
-        /**
-         * Convert an absolute market timestamp into a fractional logical index.
-         *
-         * This is important when an anchor was created on 1m but is displayed
-         * on 15m, 1h or another timeframe.
-         */
+
         function logicalAtTime(time) {
             if (!finite(time)) return null
 
@@ -579,15 +574,19 @@ export default {
                 return null
             }
 
-            if (time < firstTime) {
-                return firstIndex + barsBetweenTimes(
-                    firstTime,
-                    time,
+            // اگر نقطه داخل بازه آخرین کندل باشد،
+            // آن را به خود آخرین کندل متصل کن، نه فضای خالی سمت راست.
+            if (time > lastTime) {
+                const nextBarTime = shiftByBars(
+                    lastTime,
+                    1,
                     market.timeframe
                 )
-            }
 
-            if (time > lastTime) {
+                if (time < nextBarTime) {
+                    return lastIndex
+                }
+
                 return lastIndex + barsBetweenTimes(
                     lastTime,
                     time,
@@ -595,7 +594,26 @@ export default {
                 )
             }
 
-            // Find the two candle timestamps surrounding the saved anchor.
+            // رفتار مشابه برای بازه اولین کندل.
+            if (time < firstTime) {
+                const previousBarTime = shiftByBars(
+                    firstTime,
+                    -1,
+                    market.timeframe
+                )
+
+                if (time > previousBarTime) {
+                    return firstIndex
+                }
+
+                return firstIndex + barsBetweenTimes(
+                    firstTime,
+                    time,
+                    market.timeframe
+                )
+            }
+
+            // پیدا کردن دو کندل اطراف زمان ذخیره‌شده.
             let low = 0
             let high = data.length - 1
 
@@ -646,9 +664,6 @@ export default {
             return leftIndex + (rightIndex - leftIndex) * fraction
         }
 
-        /**
-         * Convert a saved market timestamp to an X coordinate.
-         */
         function timeToX(time) {
             const logical = logicalAtTime(time)
 
