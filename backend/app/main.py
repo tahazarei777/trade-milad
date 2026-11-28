@@ -106,3 +106,51 @@ async def health_check():
             else 0
         ),
     }
+
+# TRADE_DESKTOP_STATIC_BEGIN
+# Serve the production Vue build from the same origin as the API/WebSocket.
+from pathlib import Path as _TradePath
+from fastapi import HTTPException as _TradeHTTPException
+from fastapi.responses import FileResponse as _TradeFileResponse
+
+_TRADE_FRONTEND_DIST = _TradePath(
+    os.environ.get(
+        "TRADE_FRONTEND_DIST",
+        str(_TradePath(__file__).resolve().parents[2] / "frontend" / "dist"),
+    )
+).resolve()
+
+
+@app.get("/", include_in_schema=False)
+async def _trade_serve_frontend_index():
+    index_file = _TRADE_FRONTEND_DIST / "index.html"
+    if not index_file.is_file():
+        raise _TradeHTTPException(status_code=404, detail="Frontend build not found.")
+    return _TradeFileResponse(index_file)
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def _trade_serve_frontend(full_path: str):
+    normalized = full_path.replace("\\", "/").lstrip("/")
+    reserved = ("api", "plugins", "ws")
+    if any(normalized == item or normalized.startswith(item + "/") for item in reserved):
+        raise _TradeHTTPException(status_code=404, detail="Not found")
+
+    requested_file = (_TRADE_FRONTEND_DIST / normalized).resolve()
+    try:
+        requested_file.relative_to(_TRADE_FRONTEND_DIST)
+    except ValueError:
+        raise _TradeHTTPException(status_code=404, detail="Not found")
+
+    if requested_file.is_file():
+        return _TradeFileResponse(requested_file)
+
+    # Do not return index.html for missing JS/CSS/image assets.
+    if normalized.startswith("assets/"):
+        raise _TradeHTTPException(status_code=404, detail="Asset not found")
+
+    index_file = _TRADE_FRONTEND_DIST / "index.html"
+    if not index_file.is_file():
+        raise _TradeHTTPException(status_code=404, detail="Frontend build not found.")
+    return _TradeFileResponse(index_file)
+# TRADE_DESKTOP_STATIC_END

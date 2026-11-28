@@ -1,4 +1,4 @@
-﻿
+
 import os
 from pathlib import Path
 
@@ -7,6 +7,8 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
+DATA_DIR = Path(os.getenv("TRADE_DATA_DIR", str(BASE_DIR)))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 load_dotenv(BASE_DIR / ".env")
 
 
@@ -44,7 +46,7 @@ MIDDLEWARE = []
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+        "NAME": DATA_DIR / "db.sqlite3",
         "OPTIONS": {
             "timeout": 20,
         },
