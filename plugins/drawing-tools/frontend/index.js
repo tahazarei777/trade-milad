@@ -555,7 +555,6 @@ export default {
             if (!finite(time)) return null
 
             const data = series.data()
-
             if (!data.length) return null
 
             const scale = chart.timeScale()
@@ -563,30 +562,15 @@ export default {
             const firstTime = normalizeTime(data[0].time)
             const lastTime = normalizeTime(data[data.length - 1].time)
 
-            if (firstTime === null || lastTime === null) {
-                return null
-            }
+            if (firstTime === null || lastTime === null) return null
 
             const firstIndex = scale.timeToIndex(data[0].time, true)
             const lastIndex = scale.timeToIndex(data[data.length - 1].time, true)
 
-            if (firstIndex === null || lastIndex === null) {
-                return null
-            }
+            if (firstIndex === null || lastIndex === null) return null
 
-            // اگر نقطه داخل بازه آخرین کندل باشد،
-            // آن را به خود آخرین کندل متصل کن، نه فضای خالی سمت راست.
+            // Preserve the fractional position after the final candle.
             if (time > lastTime) {
-                const nextBarTime = shiftByBars(
-                    lastTime,
-                    1,
-                    market.timeframe
-                )
-
-                if (time < nextBarTime) {
-                    return lastIndex
-                }
-
                 return lastIndex + barsBetweenTimes(
                     lastTime,
                     time,
@@ -594,18 +578,8 @@ export default {
                 )
             }
 
-            // رفتار مشابه برای بازه اولین کندل.
+            // Preserve the fractional position before the first candle.
             if (time < firstTime) {
-                const previousBarTime = shiftByBars(
-                    firstTime,
-                    -1,
-                    market.timeframe
-                )
-
-                if (time > previousBarTime) {
-                    return firstIndex
-                }
-
                 return firstIndex + barsBetweenTimes(
                     firstTime,
                     time,
@@ -613,7 +587,7 @@ export default {
                 )
             }
 
-            // پیدا کردن دو کندل اطراف زمان ذخیره‌شده.
+            // Find the two candle timestamps surrounding the anchor.
             let low = 0
             let high = data.length - 1
 
@@ -621,9 +595,7 @@ export default {
                 const middle = Math.floor((low + high) / 2)
                 const middleTime = normalizeTime(data[middle].time)
 
-                if (middleTime === null) {
-                    return null
-                }
+                if (middleTime === null) return null
 
                 if (middleTime === time) {
                     return scale.timeToIndex(data[middle].time, true)
@@ -655,9 +627,7 @@ export default {
             const leftIndex = scale.timeToIndex(left.time, true)
             const rightIndex = scale.timeToIndex(right.time, true)
 
-            if (leftIndex === null || rightIndex === null) {
-                return null
-            }
+            if (leftIndex === null || rightIndex === null) return null
 
             const fraction = (time - leftTime) / (rightTime - leftTime)
 
@@ -1158,14 +1128,34 @@ export default {
         }
 
         function normalizeGeometry(value) {
-            const geometry = value && typeof value === 'object' ? value : {}
+            const geometry = value && typeof value === 'object'
+                ? value
+                : {}
+
             const points = Array.isArray(geometry.points)
-                ? geometry.points.filter(point => finite(point.time) && finite(point.price)).map(point => ({
-                    time: point.time,
-                    price: point.price
-                }))
+                ? geometry.points
+                    .map(point => {
+                        if (!point || !finite(point.time) || !finite(point.price)) {
+                            return null
+                        }
+
+                        const time = normalizeTime(point.time)
+
+                        if (time === null) return null
+
+                        return {
+                            time,
+                            price: point.price,
+                        }
+                    })
+                    .filter(Boolean)
                 : []
-            return {...geometry, version: geometry.version || 1, points}
+
+            return {
+                ...geometry,
+                version: geometry.version || 1,
+                points,
+            }
         }
 
         // ----- Selection, hit testing, and live pointer preview -----
