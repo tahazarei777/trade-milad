@@ -2,8 +2,7 @@
   "id": "drawing-tools",
   "title": "ابزارهای رسم",
   "description": "۱۵ ابزار رسم با رندر زنده و هماهنگ با مقیاس‌های نمودار",
-  "icon": "✏️",
-  "version": "2.1.0",
+  "version": "2.3.0",
   "kind": "tool",
   "activation_mode": "persistent",
   "placement": "left-toolbar"
