@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <aside class="left-toolbar">
 
     <!-- Price Alert -->
@@ -120,6 +120,7 @@ import {type LoadedTool, loadPlugins, type PluginContext, tools,} from '../plugi
 
 import {useChartContextStore} from '../stores/chart_context_store'
 import {useMarketStore} from '../stores/market_store'
+import {DrawingEngineHost} from '../services/drawing-engine.service'
 
 const DRAWING_PLUGIN_ID = 'drawing-tools'
 
@@ -231,6 +232,105 @@ const categories: ToolbarCategory[] = [
   },
 
   {
+    id: 'fibonacci',
+    label: 'فیبوناچی و گن',
+    icon: 'F',
+    items: [
+      {kind: 'tool', id: 'fib_retracement', label: 'فیبوناچی اصلاحی', icon: 'F'},
+      {kind: 'tool', id: 'trend_based_fib_extension', label: 'فیبوناچی گسترشی', icon: 'F+'},
+      {kind: 'tool', id: 'fib_channel', label: 'کانال فیبوناچی', icon: '║'},
+      {kind: 'tool', id: 'fib_time_zone', label: 'ناحیه زمانی فیبوناچی', icon: 'T'},
+      {kind: 'tool', id: 'fib_circles', label: 'دایره‌های فیبوناچی', icon: '◯'},
+      {kind: 'tool', id: 'fib_spiral', label: 'مارپیچ فیبوناچی', icon: '◎'},
+      {kind: 'tool', id: 'fib_speed_resistance_fan', label: 'بادبزن فیبوناچی', icon: '◁'},
+      {kind: 'tool', id: 'fib_speed_resistance_arcs', label: 'قوس فیبوناچی', icon: '⌒'},
+      {kind: 'tool', id: 'fib_wedge', label: 'گوه فیبوناچی', icon: '◿'},
+      {kind: 'tool', id: 'gann_fan', label: 'بادبزن گن', icon: '⌁'},
+      {kind: 'tool', id: 'gann_box', label: 'جعبه گن', icon: '▣'},
+      {kind: 'tool', id: 'gann_square', label: 'مربع گن', icon: '□'},
+      {kind: 'tool', id: 'gann_square_fixed', label: 'مربع ثابت گن', icon: '▢'},
+      {kind: 'tool', id: 'pitchfan', label: 'بادبزن پیچ', icon: '◁'},
+    ],
+  },
+  {
+    id: 'channels',
+    label: 'کانال‌ها و چنگال‌ها',
+    icon: '⋔',
+    items: [
+      {kind: 'tool', id: 'parallel_channel', label: 'کانال موازی', icon: '∥'},
+      {kind: 'tool', id: 'regression_trend', label: 'روند رگرسیون', icon: '╱'},
+      {kind: 'tool', id: 'disjoint_channel', label: 'کانال جداشده', icon: '∥'},
+      {kind: 'tool', id: 'flat_top_bottom', label: 'سقف و کف تخت', icon: '⊓'},
+      {kind: 'tool', id: 'pitchfork', label: 'چنگال اندروز', icon: '⋔'},
+      {kind: 'tool', id: 'schiff_pitchfork', label: 'چنگال شیف', icon: '⋔'},
+      {kind: 'tool', id: 'modified_schiff_pitchfork', label: 'چنگال شیف اصلاح‌شده', icon: '⋔'},
+      {kind: 'tool', id: 'inside_pitchfork', label: 'چنگال داخلی', icon: '⋔'},
+    ],
+  },
+  {
+    id: 'shapes',
+    label: 'اشکال و فلش‌ها',
+    icon: '◇',
+    items: [
+      {kind: 'tool', id: 'rectangle', label: 'مستطیل', icon: '□'},
+      {kind: 'tool', id: 'rotated_rectangle', label: 'مستطیل چرخیده', icon: '▱'},
+      {kind: 'tool', id: 'circle', label: 'دایره', icon: '○'},
+      {kind: 'tool', id: 'ellipse', label: 'بیضی', icon: '⬭'},
+      {kind: 'tool', id: 'triangle', label: 'مثلث', icon: '△'},
+      {kind: 'tool', id: 'arrow', label: 'فلش', icon: '↗'},
+      {kind: 'tool', id: 'arrow_marker', label: 'فلش دو نقطه‌ای', icon: '➤'},
+      {kind: 'tool', id: 'arrow_mark_up', label: 'فلش رو به بالا', icon: '↑'},
+      {kind: 'tool', id: 'arrow_mark_down', label: 'فلش رو به پایین', icon: '↓'},
+      {kind: 'tool', id: 'brush', label: 'قلم آزاد', icon: '✎'},
+      {kind: 'tool', id: 'highlighter', label: 'هایلایتر', icon: '▰'},
+      {kind: 'tool', id: 'polyline', label: 'خط چندبخشی', icon: '⌁'},
+      {kind: 'tool', id: 'path', label: 'مسیر آزاد', icon: '〰'},
+      {kind: 'tool', id: 'arc', label: 'کمان', icon: '⌒'},
+      {kind: 'tool', id: 'curve', label: 'منحنی', icon: '∿'},
+      {kind: 'tool', id: 'double_curve', label: 'منحنی دوگانه', icon: '∿∿'},
+    ],
+  },
+  {
+    id: 'patterns',
+    label: 'الگوها و امواج',
+    icon: '⌁',
+    items: [
+      {kind: 'tool', id: 'abcd_pattern', label: 'الگوی ABCD', icon: 'A-B-C-D'},
+      {kind: 'tool', id: 'xabcd_pattern', label: 'الگوی XABCD', icon: 'X-A-B-C-D'},
+      {kind: 'tool', id: 'cypher_pattern', label: 'الگوی سایفر', icon: 'X'},
+      {kind: 'tool', id: 'head_and_shoulders', label: 'سر و شانه', icon: 'M'},
+      {kind: 'tool', id: 'triangle_pattern', label: 'الگوی مثلث', icon: '△'},
+      {kind: 'tool', id: 'three_drives_pattern', label: 'سه حرکت', icon: 'Ⅲ'},
+      {kind: 'tool', id: 'elliott_impulse', label: 'موج محرک الیوت', icon: '12345'},
+      {kind: 'tool', id: 'elliott_correction', label: 'موج اصلاحی الیوت', icon: 'ABC'},
+      {kind: 'tool', id: 'elliott_triangle', label: 'مثلث الیوت', icon: 'ABCDE'},
+      {kind: 'tool', id: 'elliott_double_combo', label: 'ترکیب دوگانه الیوت', icon: 'WXY'},
+      {kind: 'tool', id: 'elliott_triple_combo', label: 'ترکیب سه‌گانه الیوت', icon: 'WXYXZ'},
+      {kind: 'tool', id: 'cyclic_lines', label: 'خطوط چرخه‌ای', icon: '↻'},
+      {kind: 'tool', id: 'time_cycles', label: 'چرخه‌های زمانی', icon: '◷'},
+      {kind: 'tool', id: 'sine_line', label: 'موج سینوسی', icon: '∿'},
+    ],
+  },
+  {
+    id: 'advanced',
+    label: 'پیش‌بینی و یادداشت',
+    icon: '✎',
+    items: [
+      {kind: 'tool', id: 'position_forecast', label: 'پیش‌بینی موقعیت', icon: '↗'},
+      {kind: 'tool', id: 'bar_pattern', label: 'الگوی کندل‌ها', icon: '▥'},
+      {kind: 'tool', id: 'ghost_feed', label: 'حرکت فرضی قیمت', icon: '⋯'},
+      {kind: 'tool', id: 'sector', label: 'سکتور', icon: '◢'},
+      {kind: 'tool', id: 'note', label: 'یادداشت', icon: '▤'},
+      {kind: 'tool', id: 'price_note', label: 'یادداشت قیمت', icon: '$'},
+      {kind: 'tool', id: 'pin', label: 'پین', icon: '⌖'},
+      {kind: 'tool', id: 'callout', label: 'کادر توضیح', icon: '▱'},
+      {kind: 'tool', id: 'comment', label: 'نظر', icon: '☷'},
+      {kind: 'tool', id: 'price_label', label: 'برچسب قیمت', icon: '$'},
+      {kind: 'tool', id: 'signpost', label: 'تابلو', icon: '⚑'},
+      {kind: 'tool', id: 'flag_mark', label: 'علامت پرچم', icon: '⚑'},
+    ],
+  },
+  {
     id: 'management',
     label: 'مدیریت ترسیم‌ها',
     icon: '⚙',
@@ -339,24 +439,99 @@ interface ActiveInstance {
   marketKey: string
 }
 
-const ALWAYS_ACTIVE = new Set([
-  DRAWING_PLUGIN_ID,
-])
+const ALWAYS_ACTIVE = new Set<string>()
 
 const activeInstances = new Map<string, ActiveInstance>()
 
-function getPluginMarketKey(pluginId: string): string {
-  const symbolKey = `${market.exchange}|${market.symbol}`
-
-  if (pluginId === DRAWING_PLUGIN_ID) {
-    return symbolKey
-  }
-
-  return `${symbolKey}|${market.timeframe}`
+function getPluginMarketKey(_pluginId: string): string {
+  return `${market.exchange}|${market.symbol}|${market.timeframe}`
 }
 
 let reconciliation = Promise.resolve()
 let unmounted = false
+
+let drawingEngineHost: DrawingEngineHost | null = null
+let drawingEngineSequence = 0
+let drawingEngineQueue: Promise<void> = Promise.resolve()
+
+async function reconcileDrawingEngine(sequence: number): Promise<void> {
+  drawingPluginReady.value = false
+
+  const previousHost = drawingEngineHost
+  drawingEngineHost = null
+
+  if (previousHost) {
+    pendingDrawingTool.value = activeDrawingTool.value
+    await previousHost.destroy()
+  }
+
+  if (sequence !== drawingEngineSequence || unmounted) return
+
+  const chart = ctxStore.chart
+  const series = ctxStore.series
+  const container = ctxStore.container
+
+  if (!chart || !series || !container) return
+
+  const marketSnapshot = {
+    exchange: market.exchange,
+    symbol: market.symbol,
+    timeframe: market.timeframe,
+  }
+
+  const host = new DrawingEngineHost(
+    chart,
+    series,
+    container,
+    () => marketSnapshot,
+    showNotification,
+  )
+
+  drawingEngineHost = host
+
+  try {
+    await host.start()
+
+    if (sequence !== drawingEngineSequence || unmounted) {
+      await host.destroy()
+      if (drawingEngineHost === host) drawingEngineHost = null
+      return
+    }
+
+    drawingPluginReady.value = true
+  } catch (error) {
+    await host.destroy()
+    console.error('[drawing-engine] initialization failed', error)
+    showNotification(
+      'خطای ابزار رسم',
+      error instanceof Error ? error.message : 'راه‌اندازی موتور رسم ناموفق بود.',
+      'error',
+    )
+    if (drawingEngineHost === host) drawingEngineHost = null
+  }
+}
+
+function scheduleDrawingEngineReconciliation(): void {
+  const sequence = ++drawingEngineSequence
+  drawingEngineQueue = drawingEngineQueue
+    .then(() => reconcileDrawingEngine(sequence))
+    .catch(error => {
+      console.error('[drawing-engine] reconciliation failed', error)
+    })
+}
+
+watch(
+  () => [
+    ctxStore.chart,
+    ctxStore.series,
+    ctxStore.container,
+    market.exchange,
+    market.symbol,
+    market.timeframe,
+  ] as const,
+  scheduleDrawingEngineReconciliation,
+  { flush: 'post', immediate: true },
+)
 
 function isPluginEnabled(plugin: LoadedTool): boolean {
   return (
@@ -626,10 +801,6 @@ async function disposePlugin(pluginId: string): Promise<void> {
 
   activeInstances.delete(pluginId)
 
-  if (pluginId === DRAWING_PLUGIN_ID) {
-    drawingPluginReady.value = false
-    pendingDrawingTool.value = activeDrawingTool.value
-  }
 
   try {
     await instance.plugin.module.deactivate?.(
@@ -839,6 +1010,10 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   unmounted = true
+  drawingEngineSequence += 1
+  const currentDrawingHost = drawingEngineHost
+  drawingEngineHost = null
+  if (currentDrawingHost) void currentDrawingHost.destroy()
 
   window.removeEventListener(
       'trade:drawing-controls-state',
