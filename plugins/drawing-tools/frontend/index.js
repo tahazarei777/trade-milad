@@ -650,20 +650,53 @@ export default {
         }
 
         function pointFromEvent(event, useMagnet = true) {
-            const rect = container.getBoundingClientRect()
-            const x = event.clientX - rect.left
-            const y = event.clientY - rect.top
-            const width = chart.timeScale().width()
-            if (x < 0 || y < 0 || x > width || y > container.clientHeight) return null
-            const scale = chart.timeScale()
-            const direct = normalizeTime(scale.coordinateToTime(x))
-            const logical = scale.coordinateToLogical(x)
-            const time = direct ?? (logical === null ? null : timeAtLogical(logical))
-            const price = series.coordinateToPrice(y)
-            if (!finite(time) || !finite(price)) return null
-            const point = {time, price}
-            return useMagnet ? snapPoint(point, x, y) : point
-        }
+    const rect = container.getBoundingClientRect()
+
+    const x = event.clientX - rect.left
+    const y = event.clientY - rect.top
+
+    const scale = chart.timeScale()
+    const width = scale.width()
+
+    if (
+        x < 0 ||
+        y < 0 ||
+        x > width ||
+        y > container.clientHeight
+    ) {
+        return null
+    }
+
+    // اول مختصات منطقی و دقیق محل کلیک را محاسبه می‌کنیم.
+    const logical = scale.coordinateToLogical(x)
+
+    // زمان را از موقعیت دقیق روی محور افقی به دست می‌آوریم.
+    const logicalTime = finite(logical)
+        ? timeAtLogical(logical)
+        : null
+
+    // فقط در صورت ناموفق بودن محاسبه اصلی، از زمان نزدیک‌ترین کندل استفاده می‌کنیم.
+    const directTime = normalizeTime(
+        scale.coordinateToTime(x)
+    )
+
+    const time = logicalTime ?? directTime
+
+    const price = series.coordinateToPrice(y)
+
+    if (!finite(time) || !finite(price)) {
+        return null
+    }
+
+    const point = {
+        time,
+        price,
+    }
+
+    return useMagnet
+        ? snapPoint(point, x, y)
+        : point
+}
 
         function pointToPixel(point) {
             if (!point) return null
