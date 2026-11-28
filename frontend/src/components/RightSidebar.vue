@@ -1,6 +1,6 @@
 
 <template>
-  <aside class="right-sidebar">
+  <div class="right-sidebar">
     <header class="sidebar-header">
       <div class="header-title">
         <span class="title">واچ‌لیست</span>
@@ -11,7 +11,7 @@
         class="icon-btn"
         type="button"
         title="افزودن نماد"
-        aria-label="باز کردن جست‌وجوی نمادها"
+        aria-label="افزودن نماد"
         @click="openSymbolSearch"
       >
         ＋
@@ -37,13 +37,12 @@
         <strong>واچ‌لیست خالی است</strong>
 
         <p>
-          برای افزودن نماد، روی دکمه + کنار آن در پنجره
-          جست‌وجوی نمادها کلیک کن.
+          برای افزودن نماد، از دکمه + استفاده کن.
         </p>
 
         <button
-          class="empty-add-btn"
           type="button"
+          class="empty-add-btn"
           @click="openSymbolSearch"
         >
           ＋ افزودن نماد
@@ -54,7 +53,7 @@
         v-else-if="filteredSymbols.length === 0"
         class="hint"
       >
-        نمادی با این عبارت پیدا نشد.
+        نمادی پیدا نشد.
       </div>
 
       <div
@@ -66,7 +65,6 @@
         <button
           type="button"
           class="symbol-select"
-          :title="`انتخاب ${symbol}`"
           @click="selectSymbol(symbol)"
         >
           <span class="symbol">{{ symbol }}</span>
@@ -79,7 +77,7 @@
         <button
           class="remove-btn"
           type="button"
-          :title="`حذف ${symbol} از واچ‌لیست`"
+          :title="`حذف ${symbol}`"
           :aria-label="`حذف ${symbol}`"
           @click="removeSymbol(symbol)"
         >
@@ -89,20 +87,20 @@
     </div>
 
     <footer
-      v-if="watchlist.symbols.length > 0"
+      v-if="watchlist.count > 0"
       class="sidebar-footer"
     >
       <span>{{ watchlist.count }} نماد ذخیره‌شده</span>
 
       <button
-        type="button"
         class="clear-btn"
+        type="button"
         @click="clearWatchlist"
       >
         حذف همه
       </button>
     </footer>
-  </aside>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -135,11 +133,9 @@ function openSymbolSearch(): void {
 }
 
 function selectSymbol(symbol: string): void {
+  // ChartView watches this state and loads the selected market.
   market.symbol = symbol
   query.value = ''
-
-  // Ensure market data and live connection use the selected symbol.
-  // The existing market watcher in the chart view handles loading.
 }
 
 function removeSymbol(symbol: string): void {
@@ -147,6 +143,8 @@ function removeSymbol(symbol: string): void {
 }
 
 function clearWatchlist(): void {
+  if (watchlist.count === 0) return
+
   const confirmed = window.confirm(
     'آیا از حذف تمام نمادهای واچ‌لیست مطمئن هستید؟',
   )
@@ -161,18 +159,19 @@ function clearWatchlist(): void {
 .right-sidebar {
   width: 260px;
   min-width: 260px;
-  background: var(--tv-bg-secondary);
-  border-left: 1px solid var(--tv-border-color);
+  min-height: 0;
 
   display: flex;
   flex-direction: column;
-
   flex-shrink: 0;
-  min-height: 0;
+
+  background: var(--tv-bg-secondary);
+  border-left: 1px solid var(--tv-border-color);
 }
 
 .sidebar-header {
   min-height: 46px;
+
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -188,9 +187,9 @@ function clearWatchlist(): void {
 }
 
 .title {
+  color: var(--tv-text-primary);
   font-weight: 600;
   font-size: 14px;
-  color: var(--tv-text-primary);
 }
 
 .symbol-count {
@@ -209,16 +208,16 @@ function clearWatchlist(): void {
 }
 
 .icon-btn {
-  background: transparent;
-  border: none;
-  color: var(--tv-text-secondary);
-
-  font-size: 19px;
-  cursor: pointer;
-
-  border-radius: 5px;
   width: 30px;
   height: 30px;
+
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+
+  color: var(--tv-text-secondary);
+  font-size: 19px;
+  cursor: pointer;
 }
 
 .icon-btn:hover {
@@ -281,11 +280,12 @@ function clearWatchlist(): void {
   justify-content: space-between;
   gap: 8px;
 
-  border: 0;
+  border: none;
   background: transparent;
-  color: var(--tv-text-primary);
 
+  color: var(--tv-text-primary);
   padding: 7px 3px;
+
   cursor: pointer;
   text-align: left;
 }
@@ -332,9 +332,9 @@ function clearWatchlist(): void {
 }
 
 .empty-icon {
+  margin-bottom: 12px;
   color: var(--tv-accent);
   font-size: 42px;
-  margin-bottom: 12px;
 }
 
 .empty-state strong {
@@ -344,19 +344,22 @@ function clearWatchlist(): void {
 
 .empty-state p {
   max-width: 210px;
+  margin: 10px 0 15px;
+
   color: var(--tv-text-secondary);
   font-size: 11px;
   line-height: 1.9;
-  margin: 10px 0 15px;
 }
 
 .empty-add-btn {
+  padding: 7px 13px;
+
   border: 1px solid var(--tv-border-color);
   border-radius: 5px;
+
   background: var(--tv-bg-primary);
   color: var(--tv-accent);
 
-  padding: 7px 13px;
   font-size: 11px;
   cursor: pointer;
 }
@@ -367,9 +370,9 @@ function clearWatchlist(): void {
 
 .hint {
   padding: 16px;
-  font-size: 12px;
   color: var(--tv-text-secondary);
   text-align: center;
+  font-size: 12px;
 }
 
 .sidebar-footer {

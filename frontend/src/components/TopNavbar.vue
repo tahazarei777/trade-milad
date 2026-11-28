@@ -1,3 +1,4 @@
+
 <template>
   <div class="top-navbar">
     <div class="nav-left">
@@ -15,7 +16,8 @@
       </button>
 
       <label class="timeframe-control">
-        <span class="visually-hidden">range time of </span>
+        <span class="visually-hidden">Timeframe</span>
+
         <select
           v-model="market.timeframe"
           class="timeframe-select"
@@ -30,6 +32,7 @@
               {{ option.label }}
             </option>
           </optgroup>
+
           <optgroup label="Hour">
             <option
               v-for="option in timeframeGroups.hours"
@@ -39,7 +42,8 @@
               {{ option.label }}
             </option>
           </optgroup>
-          <optgroup label="Day & Weed">
+
+          <optgroup label="Day & Week">
             <option
               v-for="option in timeframeGroups.days"
               :key="option.value"
@@ -48,6 +52,7 @@
               {{ option.label }}
             </option>
           </optgroup>
+
           <optgroup label="Monthly">
             <option
               v-for="option in timeframeGroups.months"
@@ -58,28 +63,52 @@
             </option>
           </optgroup>
         </select>
+
         <span class="select-chevron" aria-hidden="true"></span>
       </label>
     </div>
 
     <div class="nav-right">
-      <button type="button" class="nav-btn" @click="emit('reset')">
+      <button
+        type="button"
+        class="nav-btn"
+        @click="emit('reset')"
+      >
         reset
       </button>
-      <button type="button" class="nav-btn" @click="emit('latest')">
+
+      <button
+        type="button"
+        class="nav-btn"
+        @click="emit('latest')"
+      >
         latest
       </button>
-      <button type="button" class="nav-btn icon-btn" title="settings" aria-label="settings">
+
+      <button
+        type="button"
+        class="nav-btn icon-btn"
+        title="settings"
+        aria-label="settings"
+      >
         ⚙️
       </button>
     </div>
   </div>
 
-  <SymbolSearchModal v-model:open="searchOpen" @select="onSelect" />
+  <SymbolSearchModal
+    v-model:open="searchOpen"
+    @select="onSelect"
+  />
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import {
+  onBeforeUnmount,
+  onMounted,
+  ref,
+} from 'vue'
+
 import { useMarketStore } from '../stores/market_store'
 import SymbolSearchModal from './SymbolSearchModal.vue'
 
@@ -100,8 +129,24 @@ function onSelect(symbol: string): void {
   market.symbol = symbol
 }
 
-// Only intervals supported by both the current LBank REST and WebSocket
-// timeframe mappings are offered here.
+function handleOpenSymbolSearch(): void {
+  searchOpen.value = true
+}
+
+onMounted(() => {
+  window.addEventListener(
+    'trade:open-symbol-search',
+    handleOpenSymbolSearch,
+  )
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener(
+    'trade:open-symbol-search',
+    handleOpenSymbolSearch,
+  )
+})
+
 const timeframeGroups: Record<string, TimeframeOption[]> = {
   minutes: [
     { value: '1m', label: '1m' },
@@ -109,14 +154,17 @@ const timeframeGroups: Record<string, TimeframeOption[]> = {
     { value: '15m', label: '15m' },
     { value: '30m', label: '30m' },
   ],
+
   hours: [
     { value: '1h', label: '1h' },
     { value: '4h', label: '4h' },
   ],
+
   days: [
     { value: '1d', label: '1d' },
     { value: '1w', label: '1w' },
   ],
+
   months: [
     { value: '1M', label: '1M' },
   ],
@@ -127,12 +175,15 @@ const timeframeGroups: Record<string, TimeframeOption[]> = {
 .top-navbar {
   height: 50px;
   min-height: 50px;
+
   background-color: var(--tv-bg-secondary);
   border-bottom: 1px solid var(--tv-border-color);
+
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+
   padding: 0 16px;
   flex-shrink: 0;
 }
@@ -147,9 +198,11 @@ const timeframeGroups: Record<string, TimeframeOption[]> = {
 
 .logo {
   flex-shrink: 0;
+
   font-weight: 700;
   font-size: 18px;
   color: var(--tv-accent);
+
   margin-right: 8px;
 }
 
@@ -157,12 +210,16 @@ const timeframeGroups: Record<string, TimeframeOption[]> = {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+
   min-height: 32px;
   padding: 4px 8px;
+
   border: 1px solid transparent;
   border-radius: 5px;
+
   background: transparent;
   color: var(--tv-text-primary);
+
   cursor: pointer;
   white-space: nowrap;
 }
@@ -192,14 +249,21 @@ const timeframeGroups: Record<string, TimeframeOption[]> = {
 
 .timeframe-control {
   position: relative;
+
   display: inline-flex;
   align-items: center;
+
   min-width: 112px;
   height: 34px;
+
   border: 1px solid var(--tv-border-color);
   border-radius: 5px;
+
   background: var(--tv-bg-primary);
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .timeframe-control:hover,
@@ -211,17 +275,23 @@ const timeframeGroups: Record<string, TimeframeOption[]> = {
 .timeframe-select {
   width: 100%;
   height: 100%;
+
   appearance: none;
   -webkit-appearance: none;
+
   border: 0;
   outline: 0;
   border-radius: inherit;
+
   padding: 0 30px 0 11px;
+
   background: transparent;
   color: var(--tv-text-primary);
+
   font: inherit;
   font-size: 13px;
   font-weight: 600;
+
   cursor: pointer;
 }
 
@@ -241,10 +311,13 @@ const timeframeGroups: Record<string, TimeframeOption[]> = {
 .nav-btn {
   min-height: 32px;
   padding: 6px 10px;
+
   border: 1px solid transparent;
   border-radius: 5px;
+
   background: transparent;
   color: var(--tv-text-secondary);
+
   cursor: pointer;
   font-size: 12px;
   font-weight: 500;
@@ -264,12 +337,16 @@ const timeframeGroups: Record<string, TimeframeOption[]> = {
 
 .visually-hidden {
   position: absolute;
+
   width: 1px;
   height: 1px;
+
   padding: 0;
   margin: -1px;
+
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
+
   white-space: nowrap;
   border: 0;
 }

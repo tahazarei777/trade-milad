@@ -10,7 +10,7 @@
         class="modal"
         role="dialog"
         aria-modal="true"
-        aria-label="جست‌وجوی نماد بازار"
+        aria-label="جست‌وجوی نماد"
       >
         <div class="modal-header">
           <div class="search-wrap">
@@ -32,7 +32,6 @@
           <button
             class="close-btn"
             type="button"
-            title="بستن"
             @click="close"
           >
             ✕
@@ -84,21 +83,13 @@
                     ? 'قبلاً اضافه شده'
                     : 'افزودن به واچ‌لیست'
                 "
-                :aria-label="
-                  watchlist.hasSymbol(symbol)
-                    ? `${symbol} در واچ‌لیست است`
-                    : `افزودن ${symbol} به واچ‌لیست`
-                "
                 @click.stop="addToWatchlist(symbol)"
               >
                 {{ watchlist.hasSymbol(symbol) ? '✓' : '+' }}
               </button>
             </div>
 
-            <div
-              v-if="filtered.length === 0"
-              class="state"
-            >
+            <div v-if="filtered.length === 0" class="state">
               نمادی پیدا نشد.
             </div>
           </template>
@@ -141,7 +132,6 @@ const watchlist = useWatchlistStore()
 
 const query = ref('')
 const index = ref(0)
-
 const inputEl = ref<HTMLInputElement | null>(null)
 
 const filtered = computed(() => {
@@ -166,7 +156,6 @@ watch(
     }
 
     await nextTick()
-
     inputEl.value?.focus()
   },
 )
@@ -217,6 +206,7 @@ function addToWatchlist(symbol: string): void {
 .overlay {
   position: fixed;
   inset: 0;
+  z-index: 1000;
 
   background: rgba(0, 0, 0, .6);
 
@@ -225,7 +215,6 @@ function addToWatchlist(symbol: string): void {
   justify-content: center;
 
   padding-top: 8vh;
-  z-index: 1000;
 }
 
 .modal {
@@ -286,22 +275,17 @@ function addToWatchlist(symbol: string): void {
   font-size: 14px;
 }
 
-.search-input::placeholder {
-  color: var(--tv-text-secondary);
-}
-
 .close-btn {
+  width: 30px;
+  height: 30px;
+
   background: transparent;
   border: none;
+  border-radius: 4px;
 
   color: var(--tv-text-secondary);
   font-size: 16px;
-
   cursor: pointer;
-
-  width: 30px;
-  height: 30px;
-  border-radius: 4px;
 }
 
 .close-btn:hover {
@@ -320,7 +304,6 @@ function addToWatchlist(symbol: string): void {
   gap: 10px;
 
   padding: 4px 12px;
-
   border-bottom: 1px solid rgba(42, 46, 57, .35);
 }
 
@@ -342,8 +325,8 @@ function addToWatchlist(symbol: string): void {
 
   border: none;
   background: transparent;
-  color: var(--tv-text-primary);
 
+  color: var(--tv-text-primary);
   cursor: pointer;
   text-align: left;
 }
@@ -391,7 +374,6 @@ function addToWatchlist(symbol: string): void {
 
   font-size: 19px;
   cursor: pointer;
-
   transition: .15s ease;
 }
 
@@ -407,13 +389,8 @@ function addToWatchlist(symbol: string): void {
   cursor: default;
 }
 
-.watchlist-add:disabled {
-  opacity: 1;
-}
-
 .state {
   padding: 24px;
-
   text-align: center;
   color: var(--tv-text-secondary);
   font-size: 13px;

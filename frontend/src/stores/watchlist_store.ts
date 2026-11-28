@@ -11,51 +11,48 @@ function normalizeSymbol(symbol: string): string {
 function normalizeSymbols(value: unknown): string[] {
   if (!Array.isArray(value)) return []
 
-  const normalized = value
-    .filter((item): item is string => typeof item === 'string')
-    .map(normalizeSymbol)
-    .filter(Boolean)
-
-  return [...new Set(normalized)]
+  return [
+    ...new Set(
+      value
+        .filter((item): item is string => typeof item === 'string')
+        .map(normalizeSymbol)
+        .filter(Boolean),
+    ),
+  ]
 }
 
-function readStoredSymbols(): string[] {
+function readStorage(): string[] {
   if (typeof window === 'undefined') return []
 
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-
-    if (!raw) return []
-
-    return normalizeSymbols(JSON.parse(raw))
+    const raw = localStorage.getItem(STORAGE_KEY)
+    return raw ? normalizeSymbols(JSON.parse(raw)) : []
   } catch (error) {
-    console.error('[Watchlist] Failed to read storage:', error)
+    console.error('[Watchlist] Read failed:', error)
     return []
   }
 }
 
 export const useWatchlistStore = defineStore('watchlist', () => {
-  const symbols = ref<string[]>(readStoredSymbols())
+  const symbols = ref<string[]>(readStorage())
 
   const count = computed(() => symbols.value.length)
+
+  function hasSymbol(symbol: string): boolean {
+    return symbols.value.includes(normalizeSymbol(symbol))
+  }
 
   function persist(): void {
     if (typeof window === 'undefined') return
 
     try {
-      window.localStorage.setItem(
+      localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify(symbols.value),
       )
     } catch (error) {
-      console.error('[Watchlist] Failed to save:', error)
+      console.error('[Watchlist] Save failed:', error)
     }
-  }
-
-  function hasSymbol(symbol: string): boolean {
-    const normalized = normalizeSymbol(symbol)
-
-    return symbols.value.includes(normalized)
   }
 
   function addSymbol(symbol: string): boolean {
@@ -66,7 +63,6 @@ export const useWatchlistStore = defineStore('watchlist', () => {
     }
 
     symbols.value = [...symbols.value, normalized]
-
     return true
   }
 
@@ -82,16 +78,14 @@ export const useWatchlistStore = defineStore('watchlist', () => {
     symbols.value = []
   }
 
-  // Persist all changes automatically.
+  // Automatically persist every change.
   watch(
     symbols,
-    () => {
-      persist()
-    },
+    persist,
     { deep: true },
   )
 
-  // Synchronize changes made in another browser tab.
+  // Synchronize other tabs.
   if (typeof window !== 'undefined') {
     window.addEventListener('storage', event => {
       if (
