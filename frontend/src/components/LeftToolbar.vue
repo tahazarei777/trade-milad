@@ -1,20 +1,5 @@
 ﻿<template>
   <aside class="left-toolbar">
-
-    <!-- Price Alert -->
-    <button
-        v-for="plugin in alertPlugins"
-        :key="plugin.manifest.id"
-        class="tool-btn"
-        :title="plugin.manifest.title"
-        @click="togglePlugin(plugin)"
-    >
-      {{ plugin.manifest.icon || '🔔' }}
-    </button>
-
-    <div class="divider"></div>
-
-    <!-- Pointer -->
     <button
         class="tool-btn"
         :class="{ active: activeDrawingTool === null }"
@@ -415,13 +400,6 @@ const selectedCategory = computed(() =>
         category => category.id === activeCategory.value,
     ) ?? null,
 )
-
-const alertPlugins = computed(() =>
-    tools.value.filter(
-        plugin => plugin.manifest.id === 'price-alert',
-    ),
-)
-
 const otherPlugins = computed(() =>
     tools.value.filter(plugin =>
         plugin.manifest.id !== DRAWING_PLUGIN_ID &&
@@ -480,11 +458,11 @@ async function reconcileDrawingEngine(sequence: number): Promise<void> {
   }
 
   const host = new DrawingEngineHost(
-    chart,
-    series,
-    container,
-    () => marketSnapshot,
-    showNotification,
+      chart,
+      series,
+      container,
+      () => marketSnapshot,
+      showNotification,
   )
 
   drawingEngineHost = host
@@ -503,9 +481,9 @@ async function reconcileDrawingEngine(sequence: number): Promise<void> {
     await host.destroy()
     console.error('[drawing-engine] initialization failed', error)
     showNotification(
-      'خطای ابزار رسم',
-      error instanceof Error ? error.message : 'راه‌اندازی موتور رسم ناموفق بود.',
-      'error',
+        'خطای ابزار رسم',
+        error instanceof Error ? error.message : 'راه‌اندازی موتور رسم ناموفق بود.',
+        'error',
     )
     if (drawingEngineHost === host) drawingEngineHost = null
   }
@@ -514,23 +492,23 @@ async function reconcileDrawingEngine(sequence: number): Promise<void> {
 function scheduleDrawingEngineReconciliation(): void {
   const sequence = ++drawingEngineSequence
   drawingEngineQueue = drawingEngineQueue
-    .then(() => reconcileDrawingEngine(sequence))
-    .catch(error => {
-      console.error('[drawing-engine] reconciliation failed', error)
-    })
+      .then(() => reconcileDrawingEngine(sequence))
+      .catch(error => {
+        console.error('[drawing-engine] reconciliation failed', error)
+      })
 }
 
 watch(
-  () => [
-    ctxStore.chart,
-    ctxStore.series,
-    ctxStore.container,
-    market.exchange,
-    market.symbol,
-    market.timeframe,
-  ] as const,
-  scheduleDrawingEngineReconciliation,
-  { flush: 'post', immediate: true },
+    () => [
+      ctxStore.chart,
+      ctxStore.series,
+      ctxStore.container,
+      market.exchange,
+      market.symbol,
+      market.timeframe,
+    ] as const,
+    scheduleDrawingEngineReconciliation,
+    {flush: 'post', immediate: true},
 )
 
 function isPluginEnabled(plugin: LoadedTool): boolean {

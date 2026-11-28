@@ -40,28 +40,16 @@ INSTALLED_APPS = [
 MIDDLEWARE = []
 
 
-# PostgreSQL configuration
+# SQLite configuration
 DATABASES = {
     "default": {
-        "ENGINE": "django.db.backends.postgresql",
-
-        "NAME": os.getenv("POSTGRES_DB", "trade_db"),
-        "USER": os.getenv("POSTGRES_USER", "trade"),
-        "PASSWORD": os.getenv("POSTGRES_PASSWORD", ""),
-
-        "HOST": os.getenv("POSTGRES_HOST", "127.0.0.1"),
-        "PORT": os.getenv("POSTGRES_PORT", "5432"),
-
-        # Disable persistent connections in our async application.
-        "CONN_MAX_AGE": 0,
-
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": BASE_DIR / "db.sqlite3",
         "OPTIONS": {
-            "connect_timeout": 5,
+            "timeout": 20,
         },
     }
 }
-
-
 # Django configuration
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -71,3 +59,4 @@ TIME_ZONE = "UTC"
 LANGUAGE_CODE = "en-us"
 
 APPEND_SLASH = True
+
