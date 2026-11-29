@@ -81,7 +81,7 @@ function connect(): void {
       if (message.type === 'status') {
         status.value = message.status as Status
       } else if (message.type === 'order_book') {
-        if (message.symbol?.toUpperCase() !== market.symbol.toUpperCase()) return
+        if (normalizeSymbol(message.symbol) !== normalizeSymbol(market.symbol)) return
         const bids = validateLevels(message.bids)
         const asks = validateLevels(message.asks)
         if (bids.length && asks.length) {
@@ -104,11 +104,24 @@ function connect(): void {
   }
 }
 
+function normalizeSymbol(value: unknown): string {
+  return String(value ?? '').replace(/[^a-z0-9]/gi, '').toUpperCase()
+}
+
+function toFiniteNumber(value: unknown): number {
+  if (typeof value === 'number' || typeof value === 'string') return Number(value)
+  if (value && typeof value === 'object' && 'parsedValue' in value) {
+    return Number((value as { parsedValue: unknown }).parsedValue)
+  }
+  return Number.NaN
+}
+
 function validateLevels(raw: unknown): [number, number][] {
   if (!Array.isArray(raw)) return []
   return raw.flatMap(item => {
     if (!Array.isArray(item) || item.length < 2) return []
-    const price = Number(item[0]), quantity = Number(item[1])
+    const price = toFiniteNumber(item[0])
+    const quantity = toFiniteNumber(item[1])
     return Number.isFinite(price) && price > 0 && Number.isFinite(quantity) && quantity > 0
       ? [[price, quantity] as [number, number]] : []
   })
