@@ -31,7 +31,9 @@ from app.presentation.api import market as market_api
 from app.presentation.websockets.market import (
     router as market_websocket_router,
 )
-
+from app.presentation.websockets.order_book import (
+    router as order_book_websocket_router,
+)
 logger = logging.getLogger(__name__)
 
 
@@ -76,7 +78,8 @@ app.add_middleware(
 
 
 app.include_router(market_api.router)
-app.include_router(market_websocket_router)\napp.include_router(order_book_websocket_router)
+app.include_router(market_websocket_router)
+app.include_router(order_book_websocket_router)
 app.include_router(drawings_router)
 from app.plugins.loader import register_plugins
 register_plugins(app)
