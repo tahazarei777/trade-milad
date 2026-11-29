@@ -221,7 +221,10 @@ export function attachPriceScaleControl(
   const onBlur = () => stopDragging()
 
   container.addEventListener('wheel', onWheel, { passive: false, capture: true })
-  container.addEventListener('pointerdown', onPointerDown, true)
+  // Bubble phase is intentional: DrawingManager handles pointerdown in capture phase
+  // on the chart element and stops propagation when a drawing is hit. That lets
+  // drawing selection/drag win, while empty-chart drags reach this pan handler.
+  container.addEventListener('pointerdown', onPointerDown)
   container.addEventListener('contextmenu', onContextMenu)
   window.addEventListener('pointermove', onPointerMove, { passive: false })
   window.addEventListener('pointerup', stopDragging)
@@ -232,7 +235,7 @@ export function attachPriceScaleControl(
   return () => {
     stopDragging()
     container.removeEventListener('wheel', onWheel, true)
-    container.removeEventListener('pointerdown', onPointerDown, true)
+    container.removeEventListener('pointerdown', onPointerDown)
     container.removeEventListener('contextmenu', onContextMenu)
     window.removeEventListener('pointermove', onPointerMove)
     window.removeEventListener('pointerup', stopDragging)
