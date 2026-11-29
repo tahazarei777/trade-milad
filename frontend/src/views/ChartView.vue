@@ -285,12 +285,80 @@ function retryLoad(): void {
   void loadCurrentMarket()
 }
 
+const DRAWING_SHORTCUTS: Record<string, string> = {
+  l: 'line',
+  t: 'trend_line',
+  h: 'horizontal_line',
+  v: 'vertical_line',
+  r: 'rectangle',
+  b: 'brush',
+  f: 'fib_retracement',
+}
+
+function onChartKeydown(event: KeyboardEvent): void {
+  const target = event.target
+  if (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName))
+  ) return
+
+  if (event.altKey || (event.ctrlKey && event.key !== '0') || event.metaKey) return
+
+  const key = event.key.toLowerCase()
+
+  if (event.key === 'Escape') {
+    window.dispatchEvent(new CustomEvent('trade:drawing-tool-select', {
+      detail: { toolId: null },
+    }))
+    return
+  }
+
+  if (event.ctrlKey && event.key === '0') {
+    event.preventDefault()
+    resetChart()
+    return
+  }
+
+  if (event.key === 'Home') {
+    event.preventDefault()
+    goToLatest()
+    return
+  }
+
+  if (key === '+' || key === '=') {
+    event.preventDefault()
+    chartRef.value?.zoom(0.75)
+    return
+  }
+
+  if (key === '-' || key === '_') {
+    event.preventDefault()
+    chartRef.value?.zoom(1.33)
+    return
+  }
+
+  if (key === 'a') {
+    freePan.value = !freePan.value
+    return
+  }
+
+  const toolId = DRAWING_SHORTCUTS[key]
+  if (toolId) {
+    event.preventDefault()
+    window.dispatchEvent(new CustomEvent('trade:drawing-tool-select', {
+      detail: { toolId },
+    }))
+  }
+}
+
 defineExpose({
   resetChart,
   goToLatest,
 })
 
 onMounted(() => {
+  window.addEventListener('keydown', onChartKeydown)
   clockTimer = window.setInterval(() => {
     clock.value = new Date().toISOString().slice(11, 19)
   }, 1000)
@@ -299,6 +367,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onChartKeydown)
   window.clearInterval(clockTimer)
   isUnmounted = true
 
