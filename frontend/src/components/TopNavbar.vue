@@ -24,6 +24,7 @@
         </select>
       </label>
     </div>
+    <IndicatorControls :candles="market.candles" :revision="market.candleRevision" />
     <i class="rule"></i>
     <div ref="settingsRoot" class="settings-root">
       <button type="button" class="view-control" :class="{ open: settingsOpen }" :aria-expanded="settingsOpen"
@@ -59,6 +60,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useMarketStore } from '../stores/market_store'
 import SymbolSearchModal from './SymbolSearchModal.vue'
+import IndicatorControls from './IndicatorControls.vue'
 import UiIcon from './UiIcon.vue'
 
 defineProps<{ focused: boolean, sidebarOpen: boolean }>()
