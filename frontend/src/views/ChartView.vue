@@ -24,6 +24,7 @@
                         :history-loading="market.historyLoading" :history-exhausted="market.historyExhausted"
                         :grid="grid" :volume="volume" :hollow="hollow" :free-pan="freePan"
                         @inspect="hoverTime = $event" @near-history-start="loadOlderCandles"/>
+      <LiquidationHeatmapOverlay v-if="liquidationHeatmapEnabled" :coin="base" :timeframe="interval"/>
       <div v-if="volume && displayCandles.length" class="volume-key numbers">
         <UiIcon name="volume" :size="13"/>
         Vol <span>{{ base }}</span>
@@ -68,6 +69,7 @@
           <span>آخرین کندل</span></button>
       </div>
       <div class="foot-info">
+        <button class="scale" :class="{ auto: liquidationHeatmapEnabled }" type="button" :aria-pressed="liquidationHeatmapEnabled" title="نمایش نقشه لیکوییدیشن" @click="liquidationHeatmapEnabled = !liquidationHeatmapEnabled">Liquidations</button>
         <time>{{ clock }} <span>UTC</span></time>
         <i></i>
         <button class="scale" :class="{ auto: !freePan }" type="button" :aria-pressed="!freePan"
@@ -84,12 +86,14 @@ import AssetIcon from '../components/AssetIcon.vue'
 import UiIcon from '../components/UiIcon.vue'
 import {assetInfo, changeSince, formatChange, formatPrice, formatVolume} from '../market_display'
 import TradingViewChart from '../components/TradingViewChart.vue'
+import LiquidationHeatmapOverlay from '../components/LiquidationHeatmapOverlay.vue'
 import {useMarketStore} from '../stores/market_store'
 import type {Candle} from '../types'
 
 defineProps<{ grid: boolean, volume: boolean, hollow: boolean }>()
 const market = useMarketStore()
 const freePan = ref(false)
+const liquidationHeatmapEnabled = ref(false)
 const hoverTime = ref<number | null>(null)
 const clock = ref(new Date().toISOString().slice(11, 19))
 let clockTimer: number | undefined
