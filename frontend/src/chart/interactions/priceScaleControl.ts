@@ -68,6 +68,26 @@ export function attachPriceScaleControl(
   let startTimeRange: LogicalRange | null = null
   let startPriceRange: PriceRange | null = null
   let originalCursor = ''
+  let originalCanvasCursors: string[] = []
+
+  function setPanCursor(active: boolean): void {
+    if (active) {
+      originalCursor = container.style.cursor
+      const canvases = [...container.querySelectorAll('canvas')]
+      originalCanvasCursors = canvases.map(canvas => canvas.style.cursor)
+      container.style.cursor = 'grabbing'
+      canvases.forEach(canvas => { canvas.style.cursor = 'grabbing' })
+      container.classList.add('is-panning')
+      return
+    }
+
+    container.style.cursor = originalCursor
+    container.querySelectorAll('canvas').forEach((canvas, index) => {
+      canvas.style.cursor = originalCanvasCursors[index] ?? ''
+    })
+    originalCanvasCursors = []
+    container.classList.remove('is-panning')
+  }
 
   function onDrawingControlsState(event: Event): void {
     const detail = (event as CustomEvent<{ activeTool?: string | null }>).detail
@@ -108,9 +128,7 @@ export function attachPriceScaleControl(
       ? { from: priceRange.from, to: priceRange.to }
       : null
 
-    originalCursor = container.style.cursor
-    container.classList.add('is-panning')
-    container.style.cursor = 'grabbing'
+    setPanCursor(true)
 
     event.preventDefault()
     if (event.button === 2) event.stopPropagation()
@@ -155,8 +173,7 @@ export function attachPriceScaleControl(
     activePointerId = null
     startTimeRange = null
     startPriceRange = null
-    container.classList.remove('is-panning')
-    container.style.cursor = originalCursor
+    setPanCursor(false)
   }
 
   function onContextMenu(event: MouseEvent): void {
