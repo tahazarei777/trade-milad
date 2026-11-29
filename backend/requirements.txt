@@ -1,0 +1,23 @@
+﻿# API
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.34,<1.0
+
+# Django ORM
+Django>=5.2,<7.0
+psycopg[binary]>=3.2,<4.0
+
+# Configuration
+python-dotenv>=1.0,<2.0
+pydantic>=2.10,<3.0
+pydantic-settings>=2.7,<3.0
+
+# WebSocket
+websockets>=14,<16
+
+# Redis
+redis>=5,<7
+
+# Testing
+pytest>=9,<10
+pytest-asyncio>=0.25,<2
+httpx
