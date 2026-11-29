@@ -52,7 +52,45 @@ export function attachPriceScaleControl(
     if (to > from) priceScale().setVisibleRange({ from, to })
   }
 
+  function zoomTimeScale(clientX: number, deltaY: number): void {
+    const range = timeScale().getVisibleLogicalRange()
+    if (!range) return
+
+    const rect = container.getBoundingClientRect()
+    const coordinate = Math.min(
+      Math.max(0, clientX - rect.left),
+      timeScale().width(),
+    )
+    const anchor =
+      timeScale().coordinateToLogical(coordinate) ??
+      (range.from + range.to) / 2
+
+    const factor = deltaY > 0 ? zoomStep : 1 / zoomStep
+    const from = anchor + (range.from - anchor) * factor
+    const to = anchor + (range.to - anchor) * factor
+
+    if (to > from) timeScale().setVisibleLogicalRange({ from, to })
+  }
+
   function onWheel(event: WheelEvent): void {
+    // TradingView-style modifier zoom:
+    // Ctrl + wheel = horizontal (time/X) zoom.
+    // Shift + wheel = vertical (price/Y) zoom.
+    if (event.ctrlKey) {
+      event.preventDefault()
+      event.stopPropagation()
+      zoomTimeScale(event.clientX, event.deltaY)
+      return
+    }
+
+    if (event.shiftKey) {
+      event.preventDefault()
+      event.stopPropagation()
+      zoomPriceScale(event.clientY, event.deltaY)
+      return
+    }
+
+    // Without modifiers, retain native chart scrolling/zoom behavior.
     if (!isOverPriceAxis(event.clientX, event.clientY)) return
 
     event.preventDefault()
