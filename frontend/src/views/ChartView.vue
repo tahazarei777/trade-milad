@@ -24,10 +24,6 @@
                         :history-loading="market.historyLoading" :history-exhausted="market.historyExhausted"
                         :grid="grid" :volume="volume" :hollow="hollow" :free-pan="freePan"
                         @inspect="hoverTime = $event" @near-history-start="loadOlderCandles"/>
-      <IndicatorControls
-          :candles="displayCandles"
-          :revision="market.candleRevision"
-      />
       <div v-if="volume && displayCandles.length" class="volume-key numbers">
         <UiIcon name="volume" :size="13"/>
         Vol <span>{{ base }}</span>
@@ -84,7 +80,6 @@
 
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch,} from 'vue'
-import IndicatorControls from '../components/IndicatorControls.vue'
 import AssetIcon from '../components/AssetIcon.vue'
 import UiIcon from '../components/UiIcon.vue'
 import {assetInfo, changeSince, formatChange, formatPrice, formatVolume} from '../market_display'
