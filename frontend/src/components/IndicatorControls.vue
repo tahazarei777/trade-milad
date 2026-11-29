@@ -1,53 +1,44 @@
-
 <template>
-  <div class="indicator-panel" dir="rtl">
-    <details>
-      <summary>اندیکاتورها</summary>
-
-      <div class="settings">
-        <section>
-          <label class="main-toggle">
-            <input v-model="settings.rsi.enabled" type="checkbox">
-            <strong>RSI</strong>
+  <div class="indicator-controls" dir="rtl">
+    <details class="indicator-menu">
+      <summary title="تنظیمات اندیکاتور RSI">RSI</summary>
+      <div class="settings rsi-settings">
+        <label class="main-toggle">
+          <input v-model="settings.rsi.enabled" type="checkbox">
+          <strong>فعال‌سازی RSI</strong>
+        </label>
+        <div class="fields">
+          <label>دوره
+            <input v-model.number="settings.rsi.period" type="number" min="2" max="200">
           </label>
+          <label>اشباع خرید
+            <input v-model.number="settings.rsi.overbought" type="number" min="50" max="100">
+          </label>
+          <label>اشباع فروش
+            <input v-model.number="settings.rsi.oversold" type="number" min="0" max="50">
+          </label>
+        </div>
+      </div>
+    </details>
 
-          <div class="fields">
-            <label>
-              دوره
-              <input v-model.number="settings.rsi.period" type="number" min="2" max="200">
-            </label>
-            <label>
-              اشباع خرید
-              <input v-model.number="settings.rsi.overbought" type="number" min="50" max="100">
-            </label>
-            <label>
-              اشباع فروش
-              <input v-model.number="settings.rsi.oversold" type="number" min="0" max="50">
-            </label>
-          </div>
-        </section>
-
+    <details class="indicator-menu">
+      <summary title="تنظیمات میانگین متحرک ساده">SMA</summary>
+      <div class="settings sma-settings">
         <section v-for="(sma, index) in settings.sma" :key="index">
           <label class="main-toggle">
             <input v-model="sma.enabled" type="checkbox">
-            <strong> SMA {{ index + 1 }} </strong>
+            <strong>SMA {{ index + 1 }}</strong>
           </label>
-
           <div class="fields">
-            <label>
-              دوره
+            <label>دوره
               <input v-model.number="sma.period" type="number" min="2" max="500">
             </label>
-            <label>
-              رنگ
+            <label>رنگ
               <input v-model="sma.color" type="color">
             </label>
           </div>
         </section>
-
-        <button type="button" class="reset" @click="resetSettings">
-          بازنشانی تنظیمات
-        </button>
+        <button type="button" class="reset" @click="resetSettings">بازنشانی تنظیمات</button>
       </div>
     </details>
   </div>
@@ -411,96 +402,19 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.indicator-panel {
-  position: absolute;
-  z-index: 20;
-  top: 10px;
-  right: 10px;
-  color: #d1d4dc;
-  font-size: 12px;
-  direction: rtl;
-}
-
-.indicator-panel details {
-  min-width: 130px;
-  background: #191f2b;
-  border: 1px solid #343d4d;
-  border-radius: 6px;
-  box-shadow: 0 4px 16px #0006;
-}
-
-.indicator-panel summary {
-  cursor: pointer;
-  padding: 8px 12px;
-  font-weight: 600;
-  user-select: none;
-}
-
-.settings {
-  width: 240px;
-  max-height: 65vh;
-  overflow-y: auto;
-  padding: 8px 10px;
-  border-top: 1px solid #343d4d;
-}
-
-.settings section {
-  padding: 8px 0;
-  border-bottom: 1px solid #303746;
-}
-
-.main-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
-}
-
-.fields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 9px;
-}
-
-.fields label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  color: #9ca8bc;
-  font-size: 10px;
-}
-
-.fields input[type="number"] {
-  width: 65px;
-  padding: 5px;
-  color: #e5e7eb;
-  background: #10141c;
-  border: 1px solid #394354;
-  border-radius: 4px;
-}
-
-.fields input[type="color"] {
-  width: 65px;
-  height: 27px;
-  padding: 2px;
-  background: #10141c;
-  border: 1px solid #394354;
-  border-radius: 4px;
-}
-
-.reset {
-  width: 100%;
-  margin-top: 10px;
-  padding: 7px;
-  color: #d1d4dc;
-  background: #303b50;
-  border: 0;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.reset:hover {
-  background: #3d4b64;
-}
+.indicator-controls { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.indicator-menu { position: relative; color: #d1d4dc; font-size: 12px; }
+.indicator-menu summary { list-style: none; display: flex; align-items: center; justify-content: center; height: 33px; min-width: 42px; padding: 0 9px; border-radius: 5px; cursor: pointer; color: #b8c2d3; font-weight: 600; user-select: none; }
+.indicator-menu summary::-webkit-details-marker { display: none; }
+.indicator-menu summary:hover, .indicator-menu[open] summary { color: var(--tv-accent); background: var(--tv-selected); }
+.settings { position: absolute; z-index: 150; top: calc(100% + 8px); right: 0; width: 245px; max-height: 65vh; overflow-y: auto; padding: 10px; border: 1px solid var(--tv-border-color); border-radius: 9px; background: var(--tv-surface, #191f2b); box-shadow: 0 12px 32px #05080e70; }
+.settings section { padding: 8px 0; border-bottom: 1px solid #303746; }
+.main-toggle { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+.fields label { display: flex; flex-direction: column; gap: 4px; color: #9ca8bc; font-size: 10px; }
+.fields input[type="number"] { width: 65px; padding: 5px; color: #e5e7eb; background: #10141c; border: 1px solid #394354; border-radius: 4px; }
+.fields input[type="color"] { width: 65px; height: 27px; padding: 2px; background: #10141c; border: 1px solid #394354; border-radius: 4px; }
+.reset { width: 100%; margin-top: 10px; padding: 7px; color: #d1d4dc; background: #303b50; border: 0; border-radius: 4px; cursor: pointer; }
+.reset:hover { background: #3d4b64; }
+@media (max-width: 590px) { .settings { right: auto; left: 0; } }
 </style>
