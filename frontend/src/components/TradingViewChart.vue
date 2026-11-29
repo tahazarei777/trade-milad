@@ -469,7 +469,9 @@ function initializeChart(): void {
 
     handleScroll: {
       mouseWheel: true,
-      pressedMouseMove: true,
+      // Mouse dragging is handled by attachPriceScaleControl so left and
+      // right button gestures have identical, predictable chart-pan behavior.
+      pressedMouseMove: false,
       horzTouchDrag: true,
       vertTouchDrag: true,
     },
