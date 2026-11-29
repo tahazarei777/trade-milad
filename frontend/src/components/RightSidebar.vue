@@ -39,7 +39,7 @@
           </div>
         </div>
       </section>
-      <SymbolDetails />
+      <SymbolDetails />\n      <OrderBookPanel />
     </div>
   </aside>
 </template>
@@ -52,7 +52,7 @@ import { fetchOlderCandles } from '../services/market_service'
 import { changeSince, formatChange, formatPrice } from '../market_display'
 import AssetIcon from './AssetIcon.vue'
 import UiIcon from './UiIcon.vue'
-import SymbolDetails from './SymbolDetails.vue'
+import SymbolDetails from './SymbolDetails.vue'\nimport OrderBookPanel from './OrderBookPanel.vue'
 
 const props = defineProps<{ visible: boolean }>()
 const emit = defineEmits<{ close: [], select: [] }>()
