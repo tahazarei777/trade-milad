@@ -124,12 +124,19 @@ function draw(): void {
       const total = heatmap.cells?.[timeIndex]?.[priceIndex] ?? longUsd + shortUsd
       if (total <= 0) continue
 
-      const intensity = Math.min(0.82, 0.08 + Math.log1p(total) / Math.log1p(maxUsd) * 0.68)
       const mid = left + (right - left) / 2
-      context.fillStyle = `rgba(28, 183, 145, ${intensity})`
-      context.fillRect(left, Math.min(y1, y2), mid - left, Math.max(1, Math.abs(y2 - y1)))
-      context.fillStyle = `rgba(232, 83, 104, ${intensity})`
-      context.fillRect(mid, Math.min(y1, y2), right - mid, Math.max(1, Math.abs(y2 - y1)))
+      const cellHeight = Math.max(1, Math.abs(y2 - y1))
+      const cellTop = Math.min(y1, y2)
+      if (longUsd > 0) {
+        const intensity = Math.min(0.82, 0.08 + Math.log1p(longUsd) / Math.log1p(maxUsd) * 0.68)
+        context.fillStyle = `rgba(28, 183, 145, ${intensity})`
+        context.fillRect(left, cellTop, mid - left, cellHeight)
+      }
+      if (shortUsd > 0) {
+        const intensity = Math.min(0.82, 0.08 + Math.log1p(shortUsd) / Math.log1p(maxUsd) * 0.68)
+        context.fillStyle = `rgba(232, 83, 104, ${intensity})`
+        context.fillRect(mid, cellTop, right - mid, cellHeight)
+      }
     }
   }
 }
