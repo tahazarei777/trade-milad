@@ -76,7 +76,7 @@ app.add_middleware(
 
 
 app.include_router(market_api.router)
-app.include_router(market_websocket_router)
+app.include_router(market_websocket_router)\napp.include_router(order_book_websocket_router)
 app.include_router(drawings_router)
 from app.plugins.loader import register_plugins
 register_plugins(app)
