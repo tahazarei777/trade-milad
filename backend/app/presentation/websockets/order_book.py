@@ -74,6 +74,14 @@ async def order_book_websocket(websocket: WebSocket) -> None:
                         "depth": "100",
                         "pair": pair,
                     }))
+                    # Ask for an immediate depth snapshot; subsequent subscribed
+                    # depth messages keep the displayed book current.
+                    await upstream.send(json.dumps({
+                        "action": "request",
+                        "request": "depth",
+                        "depth": "100",
+                        "pair": pair,
+                    }))
                     await websocket.send_json({"type": "status", "status": "connected"})
                     delay = 1.0
 
