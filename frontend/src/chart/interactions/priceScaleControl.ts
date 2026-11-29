@@ -74,16 +74,16 @@ export function attachPriceScaleControl(
 
   function onWheel(event: WheelEvent): void {
     // TradingView-style modifier zoom:
-    // Ctrl + wheel = horizontal (time/X) zoom.
-    // Shift + wheel = vertical (price/Y) zoom.
-    if (event.ctrlKey) {
+    // Shift + wheel = horizontal (time/X) zoom.
+    // Ctrl + wheel = vertical (price/Y) zoom.
+    if (event.shiftKey) {
       event.preventDefault()
       event.stopPropagation()
       zoomTimeScale(event.clientX, event.deltaY)
       return
     }
 
-    if (event.shiftKey) {
+    if (event.ctrlKey) {
       event.preventDefault()
       event.stopPropagation()
       zoomPriceScale(event.clientY, event.deltaY)
