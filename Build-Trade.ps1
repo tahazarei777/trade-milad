@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 
 # Build a self-contained Windows executable for the Trade application.
 # Run this script from any PowerShell window; it locates the project by its own path.
@@ -12,77 +12,17 @@ $LauncherFile = Join-Path $Backend 'launcher.py'
 $FrontendDist = Join-Path $Frontend 'dist'
 $ReleaseDir = Join-Path $Root 'release'
 $BuildDir = Join-Path $Root '.trade-build'
-$Python = $null
+$Python = Join-Path $Root '.venv\Scripts\python.exe'
 
 if (!(Test-Path $Backend) -or !(Test-Path $Frontend)) {
     throw "Expected backend and frontend folders beside this script. Project root: $Root"
 }
+if (!(Test-Path $Python)) {
+    throw "Project virtual environment not found at $Python. Create/activate .venv and install backend requirements first."
+}
 if (!(Test-Path $SettingsFile) -or !(Test-Path $MainFile)) {
     throw 'Could not locate Django settings or FastAPI app entry point.'
 }
-
-# Bootstrap uv if it is not installed, then let uv manage the build Python and venv.
-$Uv = $null
-$UvCommand = Get-Command uv -ErrorAction SilentlyContinue
-if ($UvCommand) {
-    $Uv = $UvCommand.Source
-} else {
-    Write-Host 'uv was not found. Installing uv with the official Astral installer...' -ForegroundColor Yellow
-    $UvInstaller = Join-Path $env:TEMP "uv-install-$PID.ps1"
-    try {
-        Invoke-WebRequest -Uri 'https://astral.sh/uv/install.ps1' -OutFile $UvInstaller
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $UvInstaller
-        if ($LASTEXITCODE -ne 0) {
-            throw 'The official uv installer returned a non-zero exit code.'
-        }
-    } finally {
-        if (Test-Path $UvInstaller) { Remove-Item $UvInstaller -Force -ErrorAction SilentlyContinue }
-    }
-
-    # Refresh PATH for this PowerShell process; the installer updates the user PATH.
-    $env:Path = "$env:USERPROFILE\.local\bin;$env:USERPROFILE\.cargo\bin;$env:Path"
-    $UvCommand = Get-Command uv -ErrorAction SilentlyContinue
-    if ($UvCommand) { $Uv = $UvCommand.Source }
-
-    if (!$Uv) {
-        $UvCandidates = @(
-            (Join-Path $env:USERPROFILE '.local\bin\uv.exe'),
-            (Join-Path $env:USERPROFILE '.cargo\bin\uv.exe')
-        )
-        foreach ($candidate in $UvCandidates) {
-            if (Test-Path $candidate) {
-                $Uv = $candidate
-                break
-            }
-        }
-    }
-}
-if (!$Uv -or !(Test-Path $Uv)) {
-    throw 'Could not locate uv.exe after installation. Install uv from https://docs.astral.sh/uv/getting-started/installation/ and rerun this script.'
-}
-
-Write-Host "Using uv: $Uv" -ForegroundColor Green
-& $Uv --version
-if ($LASTEXITCODE -ne 0) { throw 'uv could not be started.' }
-
-# Keep build tooling isolated from the developer's active .venv.
-$VenvDir = Join-Path $BuildDir 'venv'
-New-Item -ItemType Directory -Force -Path $BuildDir | Out-Null
-if (Test-Path $VenvDir) {
-    Remove-Item $VenvDir -Recurse -Force
-}
-
-$PythonVersion = '3.13'
-Write-Host "Downloading/ensuring Python $PythonVersion through uv..." -ForegroundColor Cyan
-& $Uv python install $PythonVersion
-if ($LASTEXITCODE -ne 0) { throw "uv could not install Python $PythonVersion." }
-
-Write-Host 'Creating an isolated build virtual environment with uv...' -ForegroundColor Cyan
-& $Uv venv --python $PythonVersion $VenvDir
-if ($LASTEXITCODE -ne 0) { throw 'uv could not create the build virtual environment.' }
-
-$Python = Join-Path $VenvDir 'Scripts\python.exe'
-if (!(Test-Path $Python)) { throw "uv virtual environment did not create python.exe at $Python" }
 
 $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $BackupDir = Join-Path $Root ".trade-release-backup\$timestamp"
@@ -94,12 +34,6 @@ function Write-Utf8NoBom([string]$Path, [string]$Content) {
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($Path, $Content, $utf8)
 }
-
-Write-Host '[0/6] Downloading/installing backend Python requirements with uv...' -ForegroundColor Cyan
-$RequirementsFile = Join-Path $Backend 'requirements.txt'
-if (!(Test-Path $RequirementsFile)) { throw "Backend requirements file not found: $RequirementsFile" }
-& $Uv pip install --python $Python -r $RequirementsFile
-if ($LASTEXITCODE -ne 0) { throw 'uv failed to install backend requirements.' }
 
 Write-Host '[1/6] Preparing persistent SQLite location...' -ForegroundColor Cyan
 $settings = Get-Content $SettingsFile -Raw
@@ -299,9 +233,9 @@ if (!(Test-Path (Join-Path $FrontendDist 'index.html'))) {
     throw 'frontend/dist/index.html was not produced.'
 }
 
-Write-Host '[5/6] Downloading/installing PyInstaller with uv...' -ForegroundColor Cyan
-& $Uv pip install --python $Python pyinstaller
-if ($LASTEXITCODE -ne 0) { throw 'uv failed to install PyInstaller.' }
+Write-Host '[5/6] Installing PyInstaller in the project virtual environment...' -ForegroundColor Cyan
+& $Python -m pip install --upgrade pyinstaller
+if ($LASTEXITCODE -ne 0) { throw 'PyInstaller installation failed.' }
 
 Write-Host '[6/6] Packaging Trade.exe...' -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $ReleaseDir, $BuildDir | Out-Null
@@ -327,7 +261,6 @@ $pyinstallerArgs = @(
     '--collect-all', 'pydantic_settings',
     '--collect-all', 'dotenv',
     '--hidden-import', 'asgiref',
-    '--hidden-import', 'django.db.backends.sqlite3',
     '--hidden-import', 'uvicorn.protocols.websockets.websockets_impl',
     'launcher.py'
 )

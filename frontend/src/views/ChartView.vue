@@ -1,97 +1,67 @@
 
 <template>
-  <div class="chart-view">
-    <div class="chart-wrapper">
-      <TradingViewChart
-        ref="chartRef"
-        :market-key="displayMarketKey"
-        :candles="displayCandles"
-        :candle-revision="market.candleRevision"
-        :live-price="market.livePrice?.price ?? null"
-        :history-loading="market.historyLoading"
-        :history-exhausted="market.historyExhausted"
-        @near-history-start="loadOlderCandles"
-      />
-
-      <!-- Market loading -->
-      <Transition name="fade">
-        <div
-          v-if="market.loading"
-          class="chart-message loading-message"
-          role="status"
-        >
-          <span class="loader"></span>
-          <span>
-            در حال دریافت اطلاعات {{ market.symbol }}...
-          </span>
-        </div>
-      </Transition>
-
-      <!-- Market loading error -->
-      <div
-        v-if="market.error"
-        class="chart-message error-message"
-        role="alert"
-      >
-        <span>
-          دریافت اطلاعات {{ market.symbol }} ناموفق بود.
-        </span>
-
-        <small>{{ market.error }}</small>
-
-        <button
-          type="button"
-          class="retry-btn"
-          @click="retryLoad"
-        >
-          تلاش مجدد
+  <section class="chart-view" aria-label="فضای نمودار">
+    <header class="chart-head">
+      <div class="instrument-line">
+        <button type="button" class="instrument-name" title="تغییر نماد" @click="openSearch">
+          <AssetIcon :ticker="base" /><h1>{{ assetInfo(base).name }} / {{ assetInfo(quote).name }}</h1>
         </button>
+        <i>·</i><b>{{ interval }}</b><i>·</i><b class="exchange">{{ exchange }}</b>
+        <div class="unit" :title="'واحد قیمت: ' + quote">{{ quote }}</div>
       </div>
-
-      <!-- Empty market -->
-      <div
-        v-if="
-          !market.loading &&
-          !market.error &&
-          displayCandles.length === 0
-        "
-        class="chart-message empty-message"
-      >
-        اطلاعاتی برای نمایش این نماد وجود ندارد.
+      <div class="legend numbers" :class="candle && (candle.close >= candle.open ? 'positive' : 'negative')">
+        <span v-for="field in priceFields" :key="field.key" :title="field.title">
+          <small>{{ field.label }}</small>{{ formatPrice(candle?.[field.key]) }}
+        </span>
+        <span class="bar-change">{{ formatChange(changeSince(candle?.open, candle?.close)) }}</span>
       </div>
-
-      <!-- WebSocket error -->
-      <div
-        v-if="
-          market.connectionError &&
-          !market.loading &&
-          !market.error
-        "
-        class="connection-message"
-      >
-        {{ market.connectionError }}
+    </header>
+    <div class="chart-wrapper">
+      <TradingViewChart ref="chartRef" :market-key="displayMarketKey" :candles="displayCandles"
+        :candle-revision="market.candleRevision" :live-price="isDisplayedMarket ? market.livePrice?.price ?? null : null"
+        :history-loading="market.historyLoading" :history-exhausted="market.historyExhausted"
+        :grid="grid" :volume="volume" :hollow="hollow" :free-pan="freePan"
+        @inspect="hoverTime = $event" @near-history-start="loadOlderCandles" />
+      <div v-if="volume && displayCandles.length" class="volume-key numbers">
+        <UiIcon name="volume" :size="13" /> Vol <span>{{ base }}</span>
+        <b :class="candle && (candle.close >= candle.open ? 'positive' : 'negative')">{{ formatVolume(candle?.volume) }}</b>
       </div>
-
-      <!-- Historical loading -->
-      <div
-        v-if="market.historyLoading"
-        class="history-message"
-      >
-        در حال بارگذاری تاریخچه...
+      <div v-if="market.loading || market.error || !displayCandles.length" class="state-layer">
+        <div class="chart-state" dir="rtl" :role="market.error ? 'alert' : 'status'">
+          <span v-if="market.loading" class="spinner"></span>
+          <UiIcon v-else :name="market.error ? 'chart' : 'candles'" :size="23" />
+          <strong>{{ market.loading ? 'در حال دریافت کندل‌ها' : market.error ? 'دریافت داده‌های بازار ناموفق بود' : 'داده‌ای برای این نماد موجود نیست' }}</strong>
+          <span class="state-source"><bdi>{{ market.symbol }}</bdi> · <bdi>{{ market.timeframe }}</bdi> · LBank</span>
+          <button v-if="market.error" class="retry" type="button" :title="market.error" @click="retryLoad">
+            <UiIcon name="retry" :size="14" />تلاش مجدد
+          </button>
+        </div>
       </div>
-
-      <div
-        v-if="market.historyError"
-        class="history-error"
-      >
-        {{ market.historyError }}
+      <div v-if="market.historyLoading || market.historyError || (market.connectionError && !market.loading && !market.error)"
+        class="chart-notice" role="status" dir="auto">
+        {{ market.historyLoading ? 'در حال دریافت تاریخچه…' : market.historyError || market.connectionError }}
       </div>
     </div>
-  </div>
+    <footer class="chart-foot">
+      <div class="foot-actions">
+        <button type="button" class="icon-btn" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی" @click="chartRef?.zoom(0.75)"><UiIcon name="plus" :size="16" /></button>
+        <button type="button" class="icon-btn" title="کوچک‌نمایی" aria-label="کوچک‌نمایی" @click="chartRef?.zoom(1.33)"><UiIcon name="minus" :size="16" /></button>
+        <i></i>
+        <button type="button" title="نمایش همه کندل‌ها" aria-label="نمایش همه کندل‌ها" @click="resetChart"><UiIcon name="fit" :size="16" /><span>نمای کامل</span></button>
+        <button type="button" title="رفتن به آخرین کندل" aria-label="رفتن به آخرین کندل" @click="goToLatest"><UiIcon name="latest" :size="16" /><span>آخرین کندل</span></button>
+      </div>
+      <div class="foot-info">
+        <time>{{ clock }} <span>UTC</span></time><i></i>
+        <button class="scale" :class="{ auto: !freePan }" type="button" :aria-pressed="!freePan"
+          title="مقیاس خودکار قیمت" @click="freePan = !freePan">{{ freePan ? 'Free' : 'Auto' }}</button>
+      </div>
+    </footer>
+  </section>
 </template>
 
 <script setup lang="ts">
 import {
+  computed,
   nextTick,
   onBeforeUnmount,
   onMounted,
@@ -100,11 +70,25 @@ import {
   watch,
 } from 'vue'
 
+import AssetIcon from '../components/AssetIcon.vue'
+import UiIcon from '../components/UiIcon.vue'
+import { assetInfo, changeSince, formatChange, formatPrice, formatVolume } from '../market_display'
 import TradingViewChart from '../components/TradingViewChart.vue'
 import { useMarketStore } from '../stores/market_store'
 import type { Candle } from '../types'
 
+defineProps<{ grid: boolean, volume: boolean, hollow: boolean }>()
 const market = useMarketStore()
+const freePan = ref(false)
+const hoverTime = ref<number | null>(null)
+const clock = ref(new Date().toISOString().slice(11, 19))
+let clockTimer: number | undefined
+const priceFields = [
+  { key: 'open', label: 'O', title: 'قیمت باز شدن' }, { key: 'high', label: 'H', title: 'بیشترین قیمت' },
+  { key: 'low', label: 'L', title: 'کمترین قیمت' }, { key: 'close', label: 'C', title: 'قیمت بسته شدن' },
+] as const
+
+function openSearch() { window.dispatchEvent(new Event('trade:open-symbol-search')) }
 
 const chartRef = ref<
   InstanceType<typeof TradingViewChart> | null
@@ -118,6 +102,29 @@ const displayCandles = shallowRef<Candle[]>([])
 // Identifies the market whose candle data is currently displayed.
 // It changes only after successful loading of the next market.
 const displayMarketKey = ref('')
+const identity = computed(() => (displayMarketKey.value || currentMarketKey()).split(':'))
+const exchange = computed(() => identity.value[0] === 'lbank' ? 'LBank' : identity.value[0])
+const base = computed(() => identity.value[1].split('/')[0])
+const quote = computed(() => identity.value[1].split('/')[1] ?? '')
+const interval = computed(() => identity.value[2])
+const isDisplayedMarket = computed(() => displayMarketKey.value === currentMarketKey())
+const candle = computed(() => {
+  // WebSocket updates can mutate the final candle in place.
+  void market.candleRevision
+  const bars = displayCandles.value
+  if (hoverTime.value !== null) {
+    let low = 0
+    let high = bars.length - 1
+    while (low <= high) {
+      const middle = (low + high) >>> 1
+      const time = bars[middle].time
+      if (time === hoverTime.value) return bars[middle]
+      if (time < hoverTime.value) low = middle + 1
+      else high = middle - 1
+    }
+  }
+  return bars[bars.length - 1]
+})
 
 let isUnmounted = false
 let loadSequence = 0
@@ -153,6 +160,7 @@ async function loadCurrentMarket(): Promise<void> {
   const requestedKey = currentMarketKey()
 
   isSwitchingMarket = true
+  hoverTime.value = null
 
   // Stop the previous market connection immediately.
   market.stopLive()
@@ -271,11 +279,13 @@ defineExpose({
 })
 
 onMounted(() => {
+  clockTimer = window.setInterval(() => { clock.value = new Date().toISOString().slice(11, 19) }, 1000)
   isUnmounted = false
   void initialize()
 })
 
 onBeforeUnmount(() => {
+  window.clearInterval(clockTimer)
   isUnmounted = true
 
   // Invalidate all pending requests.
@@ -287,166 +297,45 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.chart-view {
-  display: flex;
-  flex-direction: column;
-
-  width: 100%;
-  flex: 1;
-
-  min-height: 0;
-  overflow: hidden;
-
-  background: var(--tv-bg-primary);
-}
-
-.chart-wrapper {
-  position: relative;
-
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-
-  overflow: hidden;
-}
-
-.chart-message {
-  position: absolute;
-  top: 15px;
-  left: 50%;
-
-  z-index: 20;
-  transform: translateX(-50%);
-
-  max-width: calc(100% - 30px);
-
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 9px;
-
-  padding: 11px 16px;
-  border-radius: 6px;
-
-  font-size: 12px;
-  text-align: center;
-}
-
-.loading-message {
-  flex-direction: row;
-
-  color: #d1d4dc;
-  background: rgba(30, 34, 45, .94);
-  border: 1px solid #343b4b;
-}
-
-.error-message {
-  color: #fff;
-  background: #8e2633;
-  border: 1px solid #b53c4b;
-
-  line-height: 1.8;
-}
-
-.error-message small {
-  max-width: 330px;
-  color: rgba(255,255,255,.8);
-  overflow-wrap: anywhere;
-}
-
-.empty-message {
-  color: #d1d4dc;
-  background: rgba(30, 34, 45, .94);
-  border: 1px solid #343b4b;
-}
-
-.loader {
-  width: 14px;
-  height: 14px;
-
-  border: 2px solid rgba(255, 255, 255, .25);
-  border-top-color: var(--tv-accent);
-  border-radius: 50%;
-
-  animation: spin .7s linear infinite;
-}
-
-.retry-btn {
-  padding: 5px 12px;
-
-  border: 1px solid rgba(255, 255, 255, .45);
-  border-radius: 4px;
-
-  background: transparent;
-  color: #fff;
-
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.retry-btn:hover {
-  background: rgba(255, 255, 255, .12);
-}
-
-.connection-message {
-  position: absolute;
-  top: 15px;
-  right: 15px;
-
-  z-index: 10;
-
-  max-width: 350px;
-  padding: 8px 12px;
-
-  color: #ffb4b4;
-  background: #3b1d25;
-  border: 1px solid #71313d;
-  border-radius: 4px;
-
-  font-size: 12px;
-}
-
-.history-message,
-.history-error {
-  position: absolute;
-  bottom: 15px;
-  left: 50%;
-
-  z-index: 10;
-  transform: translateX(-50%);
-
-  padding: 7px 12px;
-  border-radius: 4px;
-
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.history-message {
-  color: #d1d4dc;
-  background: #1e222d;
-  border: 1px solid #2a2e39;
-}
-
-.history-error {
-  color: #ffb4b4;
-  background: #3b1d25;
-  border: 1px solid #71313d;
-}
-
-.fade-enter-active,
-.fade-leave-active {
-  transition: opacity .15s ease;
-}
-
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+.chart-view { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--tv-bg-primary); }
+.chart-head { padding: 11px 13px 7px 16px; flex: none; }
+.instrument-line, .instrument-name, .legend, .volume-key, .chart-foot, .foot-actions, .foot-info, .chart-foot button { display: flex; align-items: center; }
+.instrument-line { gap: 8px; color: #adb7c9; }
+.instrument-name { padding: 0; gap: 8px; color: var(--tv-text-primary); min-width: 0; }
+.instrument-name:hover h1 { color: var(--tv-accent); }
+h1 { font-size: 16px; letter-spacing: -.25px; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.instrument-line i { font-style: normal; opacity: .65; }
+.instrument-line b { font-size: 13px; font-weight: 500; }
+.unit { margin-left: auto; border: 1px solid var(--tv-border-color); color: #b6c0d0; font-size: 10px; font-weight: 600; letter-spacing: .6px; padding: 2px 6px; border-radius: 4px; }
+.legend { flex-wrap: wrap; gap: 3px 12px; margin-top: 5px; font-size: 11px; font-weight: 500; }
+.legend span { display: inline-flex; align-items: baseline; gap: 4px; }
+.legend small, .volume-key span { color: var(--tv-text-secondary); font-size: 10px; }
+.chart-wrapper { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.volume-key { position: absolute; z-index: 2; left: 14px; bottom: calc(17% + 21px); gap: 5px; color: #b5bfd0; font-size: 11px; pointer-events: none; background: #10141cbb; padding: 1px 4px; border-radius: 2px; }
+.volume-key b { font-weight: 500; }
+.state-layer { position: absolute; inset: 0; z-index: 8; display: grid; place-items: center; background: #10141c55; padding: 12px; }
+.chart-state { display: grid; justify-items: center; align-content: center; gap: 8px; padding: 18px 24px; max-width: 100%; border-radius: 9px; background: #191f2bed; border: 1px solid var(--tv-border-color); color: var(--tv-text-secondary); text-align: center; }
+.chart-state strong { font-size: 13px; color: var(--tv-text-primary); }
+.state-source { font-size: 11px; }
+.retry { display: flex; align-items: center; gap: 5px; color: var(--tv-accent); border-radius: 4px; padding: 4px 9px; font-size: 12px; }
+.retry:hover { background: var(--tv-selected); }
+.spinner { width: 18px; height: 18px; border: 2px solid var(--tv-border-color); border-top-color: var(--tv-accent); border-radius: 50%; animation: spin .75s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.chart-notice { position: absolute; left: 50%; bottom: 32px; transform: translateX(-50%); width: max-content; max-width: 90%; z-index: 11; border: 1px solid var(--tv-border-color); background: var(--tv-bg-secondary); color: var(--tv-text-secondary); font-size: 11px; padding: 4px 9px; border-radius: 4px; text-align: center; }
+.chart-foot { height: 37px; flex-shrink: 0; justify-content: space-between; gap: 4px; border-top: 1px solid var(--tv-border-color); background: var(--tv-bg-secondary); padding: 0 9px; }
+.foot-actions, .foot-info { gap: 2px; }
+.chart-foot button { justify-content: center; gap: 5px; padding: 0 6px; height: 27px; border-radius: 4px; color: #b8c2d2; font-size: 11px; white-space: nowrap; }
+.chart-foot button:hover { background: var(--tv-bg-hover); color: white; }
+.chart-foot .icon-btn { width: 27px; }
+.chart-foot i { width: 1px; height: 14px; margin: 0 4px; background: var(--tv-border-color); }
+.chart-foot time { font-size: 11px; font-variant-numeric: tabular-nums; color: #abb6c8; white-space: nowrap; }
+.chart-foot time span { color: #919caf; }
+.chart-foot .scale { font-weight: 650; }
+.chart-foot .scale.auto { color: var(--tv-accent); }
+@media (max-width: 620px) {
+  .chart-head { padding: 9px 8px 5px; } .instrument-line { gap: 5px; } h1 { font-size: 14px; }
+  .instrument-name { gap: 5px; } .instrument-line b { font-size: 11px; } .unit { font-size: 9px; }
+  .legend { gap: 2px 6px; font-size: 10px; } .legend .bar-change { display: none; }
+  .foot-actions button span { display: none; } .chart-foot { padding: 0 4px; }
 }
 </style>

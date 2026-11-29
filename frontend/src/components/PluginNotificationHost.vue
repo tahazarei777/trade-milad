@@ -9,8 +9,8 @@
         role="status"
       >
         <div class="toast-copy">
-          <strong>{{ notice.title }}</strong>
-          <span>{{ notice.message }}</span>
+          <strong dir="auto">{{ notice.title }}</strong>
+          <span dir="auto">{{ notice.message }}</span>
         </div>
         <button type="button" aria-label="بستن اعلان" @click="dismiss(notice.id)">×</button>
       </div>
@@ -89,12 +89,13 @@ onBeforeUnmount(() => {
   border: 1px solid #394150;
   border-left: 3px solid #64748b;
   border-radius: 7px;
-  color: #d1d4dc;
-  background: #1e222d;
+  color: var(--tv-text-primary);
+  background: var(--tv-surface);
   box-shadow: 0 8px 28px rgba(0, 0, 0, .28);
   pointer-events: auto;
 }
-.level-success { border-left-color: #089981; }
+.level-info { border-left-color: var(--tv-accent); }
+.level-success { border-left-color: var(--tv-up-color); }
 .level-warning { border-left-color: #f0b90b; }
 .level-error { border-left-color: #f23645; }
 .toast-copy { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }

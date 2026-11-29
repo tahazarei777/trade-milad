@@ -1,20 +1,6 @@
 
 <template>
-  <div ref="chartEl" class="tv-chart-container">
-    <button
-      class="free-pan-toggle"
-      :class="{ on: freePan }"
-      type="button"
-      @click="toggleFreePan"
-      :title="
-        freePan
-          ? 'حالت آزاد روشن (درگ = X و Y)'
-          : 'حالت خودکار'
-      "
-    >
-      {{ freePan ? '🔓 free' : '🔒 auto' }}
-    </button>
-  </div>
+  <div ref="chartEl" class="tv-chart-container" role="region" aria-label="نمودار قیمت و حجم معاملات"></div>
 </template>
 
 <script setup lang="ts">
@@ -30,6 +16,7 @@ import { useChartContextStore } from '../stores/chart_context_store'
 import type {
   CandlestickData,
   IChartApi,
+  MouseEventParams,
   IPriceLine,
   ISeriesApi,
   UTCTimestamp,
@@ -41,6 +28,7 @@ import {
   createChart,
   CrosshairMode,
   LineStyle,
+  HistogramSeries,
 } from 'lightweight-charts'
 
 import type { Candle } from '../types'
@@ -50,6 +38,10 @@ import {
 } from '../chart/interactions/priceScaleControl.ts'
 
 interface Props {
+  grid: boolean
+  volume: boolean
+  hollow: boolean
+  freePan: boolean
   marketKey: string
   candles: Candle[]
   candleRevision: number
@@ -64,14 +56,13 @@ const chartCtx = useChartContextStore()
 
 const emit = defineEmits<{
   (event: 'near-history-start'): void
+  (event: 'inspect', time: number | null): void
 }>()
 
 const chartEl = ref<HTMLElement | null>(null)
 
-const INITIAL_VISIBLE_CANDLES = 180
 const HISTORY_LOAD_THRESHOLD = 20
 
-const freePan = ref(false)
 
 let detachPriceControl: (() => void) | null = null
 
@@ -80,6 +71,8 @@ type ChartCandle = CandlestickData<UTCTimestamp>
 let chart: IChartApi | null = null
 
 let series: ISeriesApi<'Candlestick'> | null = null
+
+let volumeSeries: ISeriesApi<'Histogram'> | null = null
 
 let resizeObserver: ResizeObserver | null = null
 
@@ -99,18 +92,17 @@ let renderedMarketKey: string | null = null
 // When true, the first successful dataset must start at the latest candles.
 let needsInitialRange = true
 
-const UP_COLOR = '#26a69a'
-const DOWN_COLOR = '#ef5350'
+const UP_COLOR = '#2cb69c'
+const DOWN_COLOR = '#f06476'
 const CLOSE_COLOR = '#787B86'
 
-function toChartCandle(candle: Candle): ChartCandle {
-  const timestamp =
-    candle.time > 10_000_000_000
-      ? Math.floor(candle.time / 1000)
-      : Math.floor(candle.time)
+function candleTime(candle: Candle): UTCTimestamp {
+  return Math.floor(candle.time > 10_000_000_000 ? candle.time / 1000 : candle.time) as UTCTimestamp
+}
 
+function toChartCandle(candle: Candle): ChartCandle {
   return {
-    time: timestamp as UTCTimestamp,
+    time: candleTime(candle),
     open: candle.open,
     high: candle.high,
     low: candle.low,
@@ -118,8 +110,22 @@ function toChartCandle(candle: Candle): ChartCandle {
   }
 }
 
-function toChartData(candles: Candle[]): ChartCandle[] {
-  return candles.map(toChartCandle)
+function toVolumeBar(candle: Candle) {
+  return {
+    time: candleTime(candle),
+    value: candle.volume,
+    color: candle.close >= candle.open ? '#26685f' : '#814653',
+  }
+}
+
+function setSeriesData(candles: Candle[]) {
+  series?.setData(candles.map(toChartCandle))
+  volumeSeries?.setData(candles.map(toVolumeBar))
+}
+
+function updateBar(candle: Candle) {
+  series?.update(toChartCandle(candle))
+  volumeSeries?.update(toVolumeBar(candle))
 }
 
 function isSameCandle(
@@ -131,7 +137,8 @@ function isSameCandle(
     first.open === second.open &&
     first.high === second.high &&
     first.low === second.low &&
-    first.close === second.close
+    first.close === second.close &&
+    first.volume === second.volume
   )
 }
 
@@ -194,7 +201,7 @@ function updateLivePriceLine(): void {
     axisLabelVisible: true,
     axisLabelColor: labelColor,
     axisLabelTextColor: '#FFFFFF',
-    title: isLivePrice ? 'LIVE' : 'CLOSE',
+    title: '',
   }
 
   if (!livePriceLine) {
@@ -212,7 +219,7 @@ function setInitialVisibleRange(dataLength: number): void {
 
   const from = Math.max(
     0,
-    dataLength - INITIAL_VISIBLE_CANDLES,
+    dataLength - Math.max(28, Math.floor(chart.timeScale().width() / 8)),
   )
 
   const to = dataLength + 5
@@ -246,7 +253,7 @@ function renderCandles(nextCandles: Candle[]): void {
 
   // Empty data can occur during initialization or failed retries.
   if (nextCandles.length === 0) {
-    series.setData([])
+    setSeriesData([])
 
     renderedSource = nextCandles
     renderedLength = 0
@@ -271,9 +278,7 @@ function renderCandles(nextCandles: Candle[]): void {
         index < nextCandles.length;
         index++
       ) {
-        series.update(
-          toChartCandle(nextCandles[index]),
-        )
+        updateBar(nextCandles[index])
       }
     } else if (
       nextCandles.length === renderedLength
@@ -285,10 +290,10 @@ function renderCandles(nextCandles: Candle[]): void {
         !renderedLast ||
         !isSameCandle(renderedLast, last)
       ) {
-        series.update(toChartCandle(last))
+        updateBar(last)
       }
     } else {
-      series.setData(toChartData(nextCandles))
+      setSeriesData(nextCandles)
     }
 
     renderedLength = nextCandles.length
@@ -319,10 +324,13 @@ function renderCandles(nextCandles: Candle[]): void {
     previousFirstIndex > 0
 
   // Replace the entire dataset.
-  series.setData(toChartData(nextCandles))
+  setSeriesData(nextCandles)
 
   if (needsInitialRange) {
     // Market changed: show the latest candles.
+    const close = nextCandles[nextCandles.length - 1].close
+    const precision = close > 0 && close < 1 ? Math.min(12, 4 - Math.floor(Math.log10(close))) : 2
+    series.applyOptions({ priceFormat: { type: 'price', precision, minMove: 10 ** -precision } })
     setInitialVisibleRange(nextCandles.length)
 
     needsInitialRange = false
@@ -416,37 +424,43 @@ function initializeChart(): void {
     layout: {
       background: {
         type: ColorType.Solid,
-        color: '#131722',
+        color: '#10141c',
       },
 
-      textColor: '#d1d4dc',
+      textColor: '#9ca8bc',
+      fontFamily: 'Roboto, Segoe UI, sans-serif',
+      fontSize: 11,
     },
 
     grid: {
       vertLines: {
-        color: '#1e222d',
+        color: '#1e2531',
+        visible: props.grid,
       },
 
       horzLines: {
-        color: '#1e222d',
+        color: '#1e2531',
+        visible: props.grid,
       },
     },
 
     crosshair: {
       mode: CrosshairMode.Normal,
+      vertLine: { color: '#7888a5', labelBackgroundColor: '#35415a' },
+      horzLine: { color: '#7888a5', labelBackgroundColor: '#35415a' },
     },
 
     rightPriceScale: {
-      borderColor: '#2a2e39',
+      borderColor: '#2a3140',
       autoScale: true,
       scaleMargins: {
-        top: 0.1,
-        bottom: 0.1,
+        top: 0.08,
+        bottom: props.volume ? 0.24 : 0.08,
       },
     },
 
     timeScale: {
-      borderColor: '#2a2e39',
+      borderColor: '#2a3140',
       timeVisible: true,
       secondsVisible: false,
       rightOffset: 5,
@@ -479,19 +493,25 @@ function initializeChart(): void {
   series = chart.addSeries(
     CandlestickSeries,
     {
-      upColor: '#26a69a',
-      downColor: '#ef5350',
-
-      borderVisible: false,
-
-      wickUpColor: '#26a69a',
-      wickDownColor: '#ef5350',
+      upColor: props.hollow ? 'transparent' : UP_COLOR,
+      downColor: DOWN_COLOR,
+      borderVisible: props.hollow,
+      borderUpColor: UP_COLOR,
+      borderDownColor: DOWN_COLOR,
+      wickUpColor: UP_COLOR,
+      wickDownColor: DOWN_COLOR,
 
       lastValueVisible: false,
       priceLineVisible: false,
     },
   )
 
+  volumeSeries = chart.addSeries(HistogramSeries, {
+    priceScaleId: 'volume', priceFormat: { type: 'volume' },
+    lastValueVisible: false, priceLineVisible: false, visible: props.volume,
+  })
+  volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.83, bottom: 0 } })
+  chart.subscribeCrosshairMove(inspectCandle)
   chart.timeScale().subscribeVisibleLogicalRangeChange(
     onVisibleRangeChanged,
   )
@@ -514,7 +534,7 @@ function initializeChart(): void {
     chart,
     chartEl.value,
     {
-      isFreePan: () => freePan.value,
+      isFreePan: () => props.freePan,
     },
   )
 }
@@ -531,18 +551,30 @@ function scrollToLatest(): void {
   chart?.timeScale().scrollToRealTime()
 }
 
-function toggleFreePan(): void {
-  freePan.value = !freePan.value
-
-  chart?.priceScale('right').setAutoScale(
-    !freePan.value,
-  )
+function inspectCandle(event: MouseEventParams) {
+  emit('inspect', series && event.seriesData.has(series) && typeof event.time === 'number' ? event.time : null)
 }
+
+function zoom(factor: number) {
+  const scale = chart?.timeScale()
+  const range = scale?.getVisibleLogicalRange()
+  if (!range || !scale) return
+  const width = Math.max(5, (range.to - range.from) * factor)
+  scale.setVisibleLogicalRange({ from: range.to - width, to: range.to })
+}
+
+watch(() => props.freePan, free => chart?.priceScale('right').setAutoScale(!free))
+watch(() => props.volume, visible => {
+  volumeSeries?.applyOptions({ visible })
+  series?.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: visible ? 0.24 : 0.08 } })
+})
+watch(() => props.grid, visible => chart?.applyOptions({ grid: { vertLines: { visible }, horzLines: { visible } } }))
+watch(() => props.hollow, hollow => series?.applyOptions({ upColor: hollow ? 'transparent' : UP_COLOR, borderVisible: hollow }))
 
 defineExpose({
   resetView,
   scrollToLatest,
-  toggleFreePan,
+  zoom,
 })
 
 /**
@@ -599,6 +631,7 @@ onBeforeUnmount(() => {
   }
 
   if (chart) {
+    chart.unsubscribeCrosshairMove(inspectCandle)
     chart.timeScale().unsubscribeVisibleLogicalRangeChange(
       onVisibleRangeChanged,
     )
@@ -610,6 +643,7 @@ onBeforeUnmount(() => {
 
   resizeObserver = null
   chart = null
+  volumeSeries = null
   series = null
   livePriceLine = null
 
@@ -634,27 +668,4 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-.free-pan-toggle {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-
-  z-index: 5;
-
-  background: var(--tv-bg-secondary);
-  border: 1px solid var(--tv-border-color);
-
-  color: var(--tv-text-secondary);
-
-  padding: 5px 10px;
-  border-radius: 4px;
-
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.free-pan-toggle.on {
-  color: var(--tv-accent);
-  border-color: var(--tv-accent);
-}
 </style>

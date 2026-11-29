@@ -44,10 +44,11 @@ export async function fetchCandles(
 
 export async function fetchOlderCandles(
     params: FetchOlderCandlesParams,
+    signal?: AbortSignal,
 ): Promise<CandleListResponse> {
     const {data} = await api.get<CandleListResponse>(
         '/market/candles/before',
-        {params},
+        {params, signal},
     )
 
     return data

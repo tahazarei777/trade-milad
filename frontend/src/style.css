@@ -1,26 +1,48 @@
 :root {
-  --tv-bg-primary: #131722;
-  --tv-bg-secondary: #1e222d;
-  --tv-bg-hover: #2a2e39;
-  --tv-border-color: #2a2e39;
-  --tv-text-primary: #d1d4dc;
-  --tv-text-secondary: #787b86;
-  --tv-accent: #2962FF;
-  --tv-up-color: #26a69a;
-  --tv-down-color: #ef5350;
-}
-
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
-
-html, body, #app {
-  width: 100%;
-  height: 100%;
-  font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
-  background-color: var(--tv-bg-primary);
+  color-scheme: dark;
+  --tv-bg-primary: #10141c;
+  --tv-bg-secondary: #181d27;
+  --tv-bg-hover: #242b38;
+  --tv-border-color: #2a3140;
+  --tv-text-primary: #e1e5ee;
+  --tv-text-secondary: #9aa5b7;
+  --tv-accent: #7098ff;
+  --tv-selected: #233454;
+  --tv-up-color: #2cb69c;
+  --tv-down-color: #f06476;
+  --tv-surface: #1b212c;
+  --tv-hairline: #252c39;
+  font: 14px/1.5 Roboto, "Segoe UI", Tahoma, sans-serif;
+  background: var(--tv-bg-primary);
   color: var(--tv-text-primary);
-  overflow: hidden;
+}
+* { box-sizing: border-box; }
+html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+button, input, select { font: inherit; }
+button { border: 0; background: transparent; color: inherit; cursor: pointer; }
+button:disabled { cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+  outline: 2px solid var(--tv-accent); outline-offset: -2px;
+}
+button, a, input { -webkit-tap-highlight-color: transparent; }
+button { touch-action: manipulation; }
+button svg { flex: none; }
+* { scrollbar-width: thin; scrollbar-color: #3a4354 transparent; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; padding: 0; flex: none; border-radius: 5px;
+  color: var(--tv-text-secondary);
+}
+.icon-btn:hover, .icon-btn:focus-visible { background: var(--tv-bg-hover); color: var(--tv-text-primary); }
+.icon-btn.selected { color: var(--tv-accent); background: var(--tv-selected); }
+.positive { color: var(--tv-up-color); }
+.negative { color: var(--tv-down-color); }
+.muted { color: var(--tv-text-secondary); }
+.numbers { direction: ltr; font-variant-numeric: tabular-nums; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

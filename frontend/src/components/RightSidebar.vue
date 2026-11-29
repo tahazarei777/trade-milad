@@ -1,404 +1,185 @@
-
 <template>
-  <div class="right-sidebar">
-    <header class="sidebar-header">
-      <div class="header-title">
-        <span class="title">واچ‌لیست</span>
-        <span class="symbol-count">{{ watchlist.count }}</span>
+  <aside class="right-sidebar" aria-label="دیده‌بان بازار">
+    <header class="side-head" dir="rtl">
+      <div class="side-title"><UiIcon name="list" :size="18" /><h2>دیده‌بان بازار</h2></div>
+      <div class="side-actions">
+        <button type="button" class="icon-btn add" title="افزودن نماد" aria-label="افزودن نماد" @click="openSearch"><UiIcon name="plus" :size="17" /></button>
+        <button type="button" class="icon-btn" title="جستجو در فهرست" aria-label="جستجو در فهرست" :aria-expanded="filterOpen" @click="toggleFilter"><UiIcon name="search" :size="16" /></button>
+        <button type="button" class="icon-btn" title="بستن پنل" aria-label="بستن پنل" @click="emit('close')"><UiIcon name="close" :size="15" /></button>
       </div>
-
-      <button
-        class="icon-btn"
-        type="button"
-        title="افزودن نماد"
-        aria-label="افزودن نماد"
-        @click="openSymbolSearch"
-      >
-        ＋
-      </button>
     </header>
-
-    <div class="search-box">
-      <input
-        v-model="query"
-        class="tv-input"
-        type="search"
-        placeholder="جستجو در واچ‌لیست..."
-      />
+    <div class="side-scroll">
+      <section class="list-section" aria-label="فهرست نمادها">
+        <div class="tabs" dir="rtl">
+          <button type="button" :class="{ chosen: tab === 'market' }" :aria-pressed="tab === 'market'" @click="tab = 'market'">بازار</button>
+          <button type="button" :class="{ chosen: tab === 'saved' }" :aria-pressed="tab === 'saved'" @click="tab = 'saved'">واچ‌لیست <b>{{ watchlist.count }}</b></button>
+        </div>
+        <input v-if="filterOpen" ref="filterInput" v-model="query" class="filter" type="search" dir="auto"
+          placeholder="جستجو در فهرست…" aria-label="فیلتر نمادها" @keydown.esc.stop="toggleFilter" />
+        <div class="columns" aria-hidden="true"><span>نماد</span><span>آخرین قیمت</span><span>تغییر روز</span></div>
+        <div v-for="row in rows" :key="row.symbol" class="quote-row" :class="{ active: row.symbol === market.symbol }">
+          <button type="button" class="quote-button" :aria-label="'نمایش نمودار ' + row.symbol" @click="select(row.symbol)">
+            <span class="asset"><AssetIcon :ticker="row.base" /><span><strong>{{ row.base }}</strong><small>{{ row.quote }}</small></span></span>
+            <span class="numbers quote-price">{{ formatPrice(row.last) }}</span>
+            <span class="numbers quote-change" :class="row.change === null ? 'muted' : row.change >= 0 ? 'positive' : 'negative'">{{ formatChange(row.change) }}</span>
+          </button>
+          <button v-if="tab === 'saved'" type="button" class="remove" :aria-label="'حذف ' + row.symbol" :title="'حذف ' + row.symbol" @click="watchlist.removeSymbol(row.symbol)"><UiIcon name="close" :size="12" /></button>
+        </div>
+        <div v-if="!rows.length" class="empty" dir="rtl">
+          <UiIcon :name="tab === 'saved' && !query ? 'bookmark' : 'search'" :size="23" />
+          <span>{{ tab === 'saved' && !watchlist.count ? 'واچ‌لیست شما خالی است' : 'نمادی پیدا نشد' }}</span>
+          <button v-if="tab === 'saved' && !watchlist.count" type="button" @click="openSearch">افزودن نماد</button>
+        </div>
+        <div v-if="pages > 1 || (tab === 'saved' && watchlist.count)" class="list-foot" dir="rtl">
+          <button v-if="tab === 'saved' && watchlist.count" type="button" @click="clearWatchlist">حذف همه</button>
+          <div v-if="pages > 1" class="pages">
+            <button type="button" :disabled="page === 0" @click="page--">قبلی</button>
+            <span>{{ page + 1 }} / {{ pages }}</span>
+            <button type="button" :disabled="page + 1 >= pages" @click="page++">بعدی</button>
+          </div>
+        </div>
+      </section>
+      <SymbolDetails />
     </div>
-
-    <div class="sidebar-content">
-      <div
-        v-if="watchlist.symbols.length === 0"
-        class="empty-state"
-      >
-        <div class="empty-icon">☆</div>
-
-        <strong>واچ‌لیست خالی است</strong>
-
-        <p>
-          برای افزودن نماد، از دکمه + استفاده کن.
-        </p>
-
-        <button
-          type="button"
-          class="empty-add-btn"
-          @click="openSymbolSearch"
-        >
-          ＋ افزودن نماد
-        </button>
-      </div>
-
-      <div
-        v-else-if="filteredSymbols.length === 0"
-        class="hint"
-      >
-        نمادی پیدا نشد.
-      </div>
-
-      <div
-        v-for="symbol in filteredSymbols"
-        :key="symbol"
-        class="watchlist-item"
-        :class="{ active: symbol === market.symbol }"
-      >
-        <button
-          type="button"
-          class="symbol-select"
-          @click="selectSymbol(symbol)"
-        >
-          <span class="symbol">{{ symbol }}</span>
-
-          <span class="exchange-badge">
-            {{ market.exchange }}
-          </span>
-        </button>
-
-        <button
-          class="remove-btn"
-          type="button"
-          :title="`حذف ${symbol}`"
-          :aria-label="`حذف ${symbol}`"
-          @click="removeSymbol(symbol)"
-        >
-          ×
-        </button>
-      </div>
-    </div>
-
-    <footer
-      v-if="watchlist.count > 0"
-      class="sidebar-footer"
-    >
-      <span>{{ watchlist.count }} نماد ذخیره‌شده</span>
-
-      <button
-        class="clear-btn"
-        type="button"
-        @click="clearWatchlist"
-      >
-        حذف همه
-      </button>
-    </footer>
-  </div>
+  </aside>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
 import { useMarketStore } from '../stores/market_store'
 import { useWatchlistStore } from '../stores/watchlist_store'
+import { fetchOlderCandles } from '../services/market_service'
+import { changeSince, formatChange, formatPrice } from '../market_display'
+import AssetIcon from './AssetIcon.vue'
+import UiIcon from './UiIcon.vue'
+import SymbolDetails from './SymbolDetails.vue'
 
+const props = defineProps<{ visible: boolean }>()
+const emit = defineEmits<{ close: [], select: [] }>()
 const market = useMarketStore()
 const watchlist = useWatchlistStore()
-
+const tab = ref<'market' | 'saved'>(watchlist.count ? 'saved' : 'market')
 const query = ref('')
-
-const filteredSymbols = computed(() => {
-  const search = query.value.trim().toUpperCase()
-
-  if (!search) {
-    return watchlist.symbols
-  }
-
-  return watchlist.symbols.filter(symbol =>
-    symbol.includes(search),
-  )
+const filterInput = ref<HTMLInputElement | null>(null)
+const filterOpen = ref(false)
+const page = ref(0)
+const pageSize = 8
+const curated = ['BTC/USDT', 'ETH/USDT', 'SOL/USDT', 'BNB/USDT', 'XRP/USDT', 'DOGE/USDT', 'ADA/USDT']
+const available = computed(() => {
+  if (tab.value === 'saved') return watchlist.symbols
+  if (!market.symbols.length) return curated
+  const listed = curated.filter(symbol => market.symbols.includes(symbol))
+  return listed.length ? listed : market.symbols.slice(0, pageSize)
 })
+const filtered = computed(() => available.value.filter(symbol => symbol.includes(query.value.trim().toUpperCase())))
+const pages = computed(() => Math.ceil(filtered.value.length / pageSize))
+watch([tab, query], () => { page.value = 0 }, { flush: 'sync' })
+watch(pages, n => { page.value = Math.min(page.value, Math.max(0, n - 1)) }, { flush: 'sync' })
+const visibleSymbols = computed(() => filtered.value.slice(page.value * pageSize, (page.value + 1) * pageSize))
 
-function openSymbolSearch(): void {
-  window.dispatchEvent(
-    new CustomEvent('trade:open-symbol-search'),
-  )
-}
+interface DailyQuote { open: number; close: number; barTime: number; fetchedAt: number }
+const quotes = shallowReactive(new Map<string, DailyQuote>())
+const epoch = ref(0)
+let timer: number | undefined
 
-function selectSymbol(symbol: string): void {
-  // ChartView watches this state and loads the selected market.
+watch([visibleSymbols, () => market.exchange, () => market.symbols.length, () => props.visible, epoch], async ([symbols, exchange, listed, visible], _, onCleanup) => {
+  if (!listed || !visible) return
+  const aborter = new AbortController()
+  onCleanup(() => aborter.abort())
+  const now = Date.now()
+  const queue = symbols.filter(symbol => now - (quotes.get(exchange + ':' + symbol)?.fetchedAt ?? 0) >= 55_000)
+  async function readQuotes() {
+    while (queue.length && !aborter.signal.aborted) {
+      const symbol = queue.shift()!
+      try {
+        const { candles } = await fetchOlderCandles({
+          exchange, symbol, timeframe: '1d', limit: 2, before: Math.floor(now / 1000) + 1,
+        }, aborter.signal)
+        const bar = candles[candles.length - 1]
+        if (bar && !aborter.signal.aborted) {
+          quotes.set(exchange + ':' + symbol, { open: bar.open, close: bar.close, barTime: bar.time, fetchedAt: Date.now() })
+        }
+      } catch {
+        // Other symbols can still be displayed when one daily quote is unavailable.
+        if (!aborter.signal.aborted) quotes.delete(exchange + ':' + symbol)
+      }
+    }
+  }
+  await Promise.all([readQuotes(), readQuotes()])
+}, { immediate: true })
+
+const rows = computed(() => {
+  void market.candleRevision
+  return visibleSymbols.value.map(symbol => {
+    const daily = quotes.get(market.exchange + ':' + symbol)
+    const activeBar = symbol === market.symbol ? market.candles[market.candles.length - 1] : undefined
+    const tick = symbol === market.symbol ? market.livePrice?.price : undefined
+    const last = tick ?? activeBar?.close ?? daily?.close
+    const dayOpen = daily && Date.now() / 1000 < daily.barTime + 86_400 ? daily.open : undefined
+    const [base, quote] = symbol.split('/')
+    return { symbol, base, quote, last, change: changeSince(dayOpen, last) }
+  })
+})
+onMounted(() => { timer = window.setInterval(() => { epoch.value++ }, 60_000) })
+onBeforeUnmount(() => window.clearInterval(timer))
+
+function openSearch() { window.dispatchEvent(new Event('trade:open-symbol-search')) }
+function select(symbol: string) {
   market.symbol = symbol
   query.value = ''
+  emit('select')
 }
-
-function removeSymbol(symbol: string): void {
-  watchlist.removeSymbol(symbol)
+async function toggleFilter() {
+  filterOpen.value = !filterOpen.value
+  query.value = ''
+  await nextTick()
+  filterInput.value?.focus()
 }
-
-function clearWatchlist(): void {
-  if (watchlist.count === 0) return
-
-  const confirmed = window.confirm(
-    'آیا از حذف تمام نمادهای واچ‌لیست مطمئن هستید؟',
-  )
-
-  if (confirmed) {
-    watchlist.clearWatchlist()
-  }
+function clearWatchlist() {
+  if (window.confirm('همه نمادها از واچ‌لیست حذف شوند؟')) watchlist.clearWatchlist()
 }
 </script>
 
 <style scoped>
-.right-sidebar {
-  width: 260px;
-  min-width: 260px;
-  min-height: 0;
-
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-
-  background: var(--tv-bg-secondary);
-  border-left: 1px solid var(--tv-border-color);
+.right-sidebar { flex: 0 0 clamp(265px, 23vw, 340px); width: clamp(265px, 23vw, 340px); display: flex; flex-direction: column; min-height: 0; border-left: 3px solid #0b0e15; background: var(--tv-bg-secondary); }
+.side-head, .side-title, .side-actions, .tabs, .pages { display: flex; align-items: center; }
+.side-head { flex: none; padding: 0 12px; height: 48px; justify-content: space-between; border-bottom: 1px solid var(--tv-hairline); }
+.side-title { gap: 7px; }
+.side-title svg { color: #acb8ce; }
+h2 { font-size: 14px; font-weight: 650; margin: 0; }
+.side-actions { direction: ltr; gap: 1px; }
+.side-actions .icon-btn { width: 25px; height: 26px; }
+.side-actions .add { color: var(--tv-accent); background: var(--tv-selected); }
+.side-scroll { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.list-section { flex: 1 0 auto; }
+.tabs { height: 41px; gap: 16px; padding: 0 15px; border-bottom: 1px solid var(--tv-border-color); }
+.tabs button { display: flex; align-items: center; height: 100%; gap: 5px; padding: 0 1px; color: var(--tv-text-secondary); border-bottom: 2px solid transparent; font-size: 12px; }
+.tabs button.chosen { color: var(--tv-text-primary); border-color: var(--tv-accent); }
+.tabs b { padding: 0 4px; border-radius: 3px; font-size: 10px; color: #aebbd2; background: var(--tv-bg-hover); }
+.columns, .quote-button { display: grid; grid-template-columns: minmax(65px, 1fr) minmax(58px, auto) 61px; align-items: center; gap: 5px; padding: 0 15px; text-align: right; }
+.columns { height: 30px; color: var(--tv-text-secondary); font-size: 10px; border-bottom: 1px solid var(--tv-hairline); }
+.columns span:first-child { text-align: left; }
+.quote-row { position: relative; border-bottom: 1px solid var(--tv-hairline); }
+.quote-row:hover, .quote-row:focus-within { background: var(--tv-bg-hover); }
+.quote-row.active { background: #1e2b43; box-shadow: inset 2px 0 #6f99ff; }
+.quote-button { width: 100%; height: 42px; }
+.asset { display: flex; align-items: center; gap: 7px; text-align: left; min-width: 0; }
+.asset > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.asset strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.asset small { font-size: 9px; line-height: 1.2; color: #9daac0; }
+.asset .asset-icon { font-size: 14px; }
+.quote-price, .quote-change { font-size: 12px; font-weight: 550; }
+.remove { position: absolute; top: 0; bottom: 0; right: 0; width: 16px; opacity: 0; color: #c8d1df; display: grid; padding: 0; place-items: center; }
+.quote-row:hover .remove, .remove:focus-visible { opacity: 1; }
+.remove:hover { color: var(--tv-down-color); }
+.filter { display: block; background: var(--tv-bg-primary); color: var(--tv-text-primary); border: 1px solid var(--tv-border-color); border-radius: 5px; margin: 7px auto; width: calc(100% - 24px); height: 30px; padding: 0 8px; font-size: 12px; }
+.empty { display: grid; justify-items: center; gap: 8px; padding: 28px 12px; color: var(--tv-text-secondary); font-size: 12px; }
+.empty button { color: var(--tv-accent); }
+.list-foot { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; font-size: 10px; color: var(--tv-text-secondary); }
+.list-foot button:disabled { opacity: .4; }
+.pages { gap: 4px; }
+@media (max-width: 850px) {
+  .right-sidebar { position: absolute; right: 0; inset-block: 0; z-index: 120; width: min(330px, 92%); box-shadow: -10px 0 35px #05070c55; }
 }
-
-.sidebar-header {
-  min-height: 46px;
-
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--tv-border-color);
-}
-
-.header-title {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-
-.title {
-  color: var(--tv-text-primary);
-  font-weight: 600;
-  font-size: 14px;
-}
-
-.symbol-count {
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  border-radius: 10px;
-  background: var(--tv-bg-hover);
-  color: var(--tv-text-secondary);
-  font-size: 10px;
-}
-
-.icon-btn {
-  width: 30px;
-  height: 30px;
-
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-
-  color: var(--tv-text-secondary);
-  font-size: 19px;
-  cursor: pointer;
-}
-
-.icon-btn:hover {
-  background: var(--tv-bg-hover);
-  color: var(--tv-accent);
-}
-
-.search-box {
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--tv-border-color);
-}
-
-.tv-input {
-  width: 100%;
-  box-sizing: border-box;
-
-  background: var(--tv-bg-primary);
-  border: 1px solid var(--tv-border-color);
-  color: var(--tv-text-primary);
-
-  padding: 7px 10px;
-  border-radius: 5px;
-  font-size: 12px;
-  outline: none;
-}
-
-.tv-input:focus {
-  border-color: var(--tv-accent);
-}
-
-.sidebar-content {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.watchlist-item {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-
-  padding: 4px 9px 4px 12px;
-  border-bottom: 1px solid rgba(42, 46, 57, .4);
-}
-
-.watchlist-item:hover {
-  background: var(--tv-bg-hover);
-}
-
-.watchlist-item.active {
-  background: rgba(41, 98, 255, .12);
-}
-
-.symbol-select {
-  flex: 1;
-  min-width: 0;
-
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-
-  border: none;
-  background: transparent;
-
-  color: var(--tv-text-primary);
-  padding: 7px 3px;
-
-  cursor: pointer;
-  text-align: left;
-}
-
-.symbol {
-  font-weight: 600;
-  font-size: 12px;
-}
-
-.exchange-badge {
-  font-size: 9px;
-  color: var(--tv-text-secondary);
-  text-transform: uppercase;
-}
-
-.remove-btn {
-  width: 25px;
-  height: 25px;
-
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-
-  color: var(--tv-text-secondary);
-  font-size: 19px;
-  cursor: pointer;
-}
-
-.remove-btn:hover {
-  background: rgba(242, 54, 69, .12);
-  color: var(--tv-down-color);
-}
-
-.empty-state {
-  min-height: 270px;
-  padding: 25px 18px;
-
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-
-  text-align: center;
-}
-
-.empty-icon {
-  margin-bottom: 12px;
-  color: var(--tv-accent);
-  font-size: 42px;
-}
-
-.empty-state strong {
-  color: var(--tv-text-primary);
-  font-size: 13px;
-}
-
-.empty-state p {
-  max-width: 210px;
-  margin: 10px 0 15px;
-
-  color: var(--tv-text-secondary);
-  font-size: 11px;
-  line-height: 1.9;
-}
-
-.empty-add-btn {
-  padding: 7px 13px;
-
-  border: 1px solid var(--tv-border-color);
-  border-radius: 5px;
-
-  background: var(--tv-bg-primary);
-  color: var(--tv-accent);
-
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.empty-add-btn:hover {
-  background: var(--tv-bg-hover);
-}
-
-.hint {
-  padding: 16px;
-  color: var(--tv-text-secondary);
-  text-align: center;
-  font-size: 12px;
-}
-
-.sidebar-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-
-  padding: 10px 13px;
-  border-top: 1px solid var(--tv-border-color);
-
-  font-size: 10px;
-  color: var(--tv-text-secondary);
-}
-
-.clear-btn {
-  border: 0;
-  background: transparent;
-  color: var(--tv-down-color);
-  font-size: 10px;
-  cursor: pointer;
-}
-
-@media (max-width: 720px) {
-  .right-sidebar {
-    width: 210px;
-    min-width: 210px;
-  }
-}
+@media (hover: none) { .remove { opacity: 1; } }
 </style>

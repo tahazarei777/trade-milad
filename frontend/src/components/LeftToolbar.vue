@@ -1,29 +1,29 @@
-﻿<template>
-  <aside class="left-toolbar">
+<template>
+  <aside class="left-toolbar" aria-label="ابزارهای رسم">
     <button
         class="tool-btn"
-        :class="{ active: activeDrawingTool === null }"
-        title="اشاره‌گر"
+        :class="{ active: activeDrawingTool === null && !activeCategory }"
+        type="button" title="نشانگر" aria-label="نشانگر"
         @click="selectDrawingTool(null)"
     >
-      ↖
+      <UiIcon name="crosshair" />
     </button>
 
-    <!-- Categories -->
+    <div class="divider"></div>
     <button
         v-for="category in categories"
         :key="category.id"
         class="tool-btn category-trigger"
-        :class="{ active: activeCategory === category.id }"
-        :title="category.label"
+        :class="{ active: activeCategory === category.id || category.items.some(item => item.id === activeDrawingTool) }"
+        type="button" :title="category.label" :aria-label="category.label"
         :aria-expanded="activeCategory === category.id"
         :disabled="!drawingPluginReady"
         @click="toggleCategory(category.id)"
     >
-      {{ category.icon }}
+      <UiIcon :name="category.id" />
     </button>
 
-    <div class="divider"></div>
+    <div v-if="otherPlugins.length" class="divider"></div>
 
     <!-- Other Plugins -->
     <button
@@ -34,12 +34,17 @@
         :title="plugin.manifest.title"
         @click="togglePlugin(plugin)"
     >
-      {{ plugin.manifest.icon || '🧩' }}
+      <span v-if="plugin.manifest.icon">{{ plugin.manifest.icon }}</span>
+      <UiIcon v-else name="plugin" />
     </button>
 
     <div v-if="loading" class="loading-dot">…</div>
 
-    <div class="spacer"></div>
+    <div class="spacer"></div><div class="divider"></div>
+    <button type="button" class="tool-btn" :disabled="!drawingPluginReady" :class="{ active: magnetMode !== 'off' }"
+      :title="'آهنربا · ' + magnetLabel" aria-label="حالت آهنربا" @click="dispatchDrawingAction('cycle-magnet')"><UiIcon name="magnet" /></button>
+    <button type="button" class="tool-btn" :disabled="!drawingPluginReady" :class="{ active: objectTreeOpen }"
+      title="مدیریت اشیاء" aria-label="مدیریت اشیاء" @click="dispatchDrawingAction('toggle-object-tree')"><UiIcon name="layers" /></button>
 
     <!-- Category Content -->
     <div
@@ -49,8 +54,8 @@
     >
       <header class="popover-header">
         <strong>{{ selectedCategory.label }}</strong>
-        <button class="close-btn" @click="activeCategory = null">
-          ×
+        <button class="icon-btn" type="button" aria-label="بستن ابزارها" @click="activeCategory = null">
+          <UiIcon name="close" :size="16" />
         </button>
       </header>
 
@@ -98,6 +103,7 @@
 
 <script setup lang="ts">
 import axios from 'axios'
+import UiIcon from './UiIcon.vue'
 
 import {computed, onBeforeUnmount, onMounted, ref, watch,} from 'vue'
 
@@ -135,9 +141,8 @@ interface DrawingActionItem {
 type CategoryItem = DrawingToolItem | DrawingActionItem
 
 interface ToolbarCategory {
-  id: string
+  id: 'lines' | 'measure' | 'positions' | 'annotation' | 'fibonacci' | 'channels' | 'shapes' | 'patterns' | 'advanced' | 'management'
   label: string
-  icon: string
   items: CategoryItem[]
 }
 
@@ -152,7 +157,6 @@ const categories: ToolbarCategory[] = [
   {
     id: 'lines',
     label: 'خطوط و روندها',
-    icon: '⌁',
     items: [
       {kind: 'tool', id: 'line', label: 'خط', icon: '／'},
       {kind: 'tool', id: 'segment', label: 'پاره‌خط', icon: '╱'},
@@ -168,7 +172,6 @@ const categories: ToolbarCategory[] = [
   {
     id: 'measure',
     label: 'اندازه‌گیری',
-    icon: '↔',
     items: [
       {kind: 'tool', id: 'measure', label: 'اندازه‌گیری', icon: '↔'},
       {kind: 'tool', id: 'price_range', label: 'محدوده قیمت', icon: '↕'},
@@ -185,7 +188,6 @@ const categories: ToolbarCategory[] = [
   {
     id: 'positions',
     label: 'موقعیت‌های معاملاتی',
-    icon: '▤',
     items: [
       {
         kind: 'tool',
@@ -205,7 +207,6 @@ const categories: ToolbarCategory[] = [
   {
     id: 'annotation',
     label: 'یادداشت‌گذاری',
-    icon: 'T',
     items: [
       {
         kind: 'tool',
@@ -219,7 +220,6 @@ const categories: ToolbarCategory[] = [
   {
     id: 'fibonacci',
     label: 'فیبوناچی و گن',
-    icon: 'F',
     items: [
       {kind: 'tool', id: 'fib_retracement', label: 'فیبوناچی اصلاحی', icon: 'F'},
       {kind: 'tool', id: 'trend_based_fib_extension', label: 'فیبوناچی گسترشی', icon: 'F+'},
@@ -240,7 +240,6 @@ const categories: ToolbarCategory[] = [
   {
     id: 'channels',
     label: 'کانال‌ها و چنگال‌ها',
-    icon: '⋔',
     items: [
       {kind: 'tool', id: 'parallel_channel', label: 'کانال موازی', icon: '∥'},
       {kind: 'tool', id: 'regression_trend', label: 'روند رگرسیون', icon: '╱'},
@@ -255,7 +254,6 @@ const categories: ToolbarCategory[] = [
   {
     id: 'shapes',
     label: 'اشکال و فلش‌ها',
-    icon: '◇',
     items: [
       {kind: 'tool', id: 'rectangle', label: 'مستطیل', icon: '□'},
       {kind: 'tool', id: 'rotated_rectangle', label: 'مستطیل چرخیده', icon: '▱'},
@@ -278,7 +276,6 @@ const categories: ToolbarCategory[] = [
   {
     id: 'patterns',
     label: 'الگوها و امواج',
-    icon: '⌁',
     items: [
       {kind: 'tool', id: 'abcd_pattern', label: 'الگوی ABCD', icon: 'A-B-C-D'},
       {kind: 'tool', id: 'xabcd_pattern', label: 'الگوی XABCD', icon: 'X-A-B-C-D'},
@@ -299,7 +296,6 @@ const categories: ToolbarCategory[] = [
   {
     id: 'advanced',
     label: 'پیش‌بینی و یادداشت',
-    icon: '✎',
     items: [
       {kind: 'tool', id: 'position_forecast', label: 'پیش‌بینی موقعیت', icon: '↗'},
       {kind: 'tool', id: 'bar_pattern', label: 'الگوی کندل‌ها', icon: '▥'},
@@ -318,7 +314,6 @@ const categories: ToolbarCategory[] = [
   {
     id: 'management',
     label: 'مدیریت ترسیم‌ها',
-    icon: '⚙',
     items: [
       {
         kind: 'action',
@@ -612,6 +607,10 @@ watch(drawingPluginReady, ready => {
 
   pendingDrawingTool.value = undefined
 })
+
+function handleEscape(event: KeyboardEvent) {
+  if (event.key === 'Escape') activeCategory.value = null
+}
 
 function handleOutsidePointer(event: PointerEvent): void {
   const target = event.target
@@ -964,6 +963,7 @@ watch(
 )
 
 onMounted(async () => {
+  window.addEventListener('keydown', handleEscape)
   window.addEventListener(
       'trade:drawing-controls-state',
       handleDrawingControlsState,
@@ -987,6 +987,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscape)
   unmounted = true
   drawingEngineSequence += 1
   const currentDrawingHost = drawingEngineHost
@@ -1014,191 +1015,30 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.left-toolbar {
-  position: relative;
-  z-index: 100;
-  width: 50px;
-  min-width: 50px;
-  height: 100%;
-  box-sizing: border-box;
-
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-
-  padding: 8px 0;
-
-  background: var(--tv-bg-secondary);
-  border-right: 1px solid var(--tv-border-color);
-  flex-shrink: 0;
-
-  overflow-y: auto;
-  overflow-x: visible;
-  scrollbar-width: thin;
-}
-
-.tool-btn {
-  width: 36px;
-  min-width: 36px;
-  height: 36px;
-  min-height: 36px;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-
-  color: var(--tv-text-secondary);
-  font-size: 19px;
-  cursor: pointer;
-}
-
-.tool-btn:hover {
-  background: var(--tv-bg-hover);
-  color: var(--tv-text-primary);
-}
-
-.tool-btn.active {
-  background: rgba(41, 98, 255, .15);
-  border-color: rgba(41, 98, 255, .35);
-  color: var(--tv-accent);
-}
-
-.tool-btn:disabled {
-  opacity: .4;
-  cursor: not-allowed;
-}
-
-.divider {
-  width: 28px;
-  height: 1px;
-  min-height: 1px;
-  background: var(--tv-border-color);
-  margin: 4px 0;
-}
-
-.spacer {
-  flex: 1;
-  min-height: 8px;
-}
-
-.loading-dot {
-  color: var(--tv-text-secondary);
-  font-size: 12px;
-}
-
-.category-popover {
-  position: fixed;
-  top: 58px;
-  left: 58px;
-
-  width: 250px;
-  max-width: calc(100vw - 75px);
-  max-height: calc(100vh - 75px);
-
-  display: flex;
-  flex-direction: column;
-
-  background: var(--tv-bg-secondary);
-  border: 1px solid var(--tv-border-color);
-  border-radius: 7px;
-
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
-
-  overflow: hidden;
-  direction: rtl;
-}
-
-.popover-header {
-  min-height: 42px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-
-  padding: 0 12px;
-
-  border-bottom: 1px solid var(--tv-border-color);
-  color: var(--tv-text-primary);
-  font-size: 13px;
-}
-
-.close-btn {
-  width: 27px;
-  height: 27px;
-  border: 0;
-  border-radius: 4px;
-
-  background: transparent;
-  color: var(--tv-text-secondary);
-
-  font-size: 19px;
-  cursor: pointer;
-}
-
-.close-btn:hover {
-  background: var(--tv-bg-hover);
-  color: var(--tv-text-primary);
-}
-
-.popover-content {
-  padding: 6px;
-  overflow-y: auto;
-}
-
-.category-item {
-  width: 100%;
-  min-height: 38px;
-
-  display: flex;
-  align-items: center;
-  gap: 9px;
-
-  padding: 6px 9px;
-
-  border: 1px solid transparent;
-  border-radius: 5px;
-
-  background: transparent;
-  color: var(--tv-text-secondary);
-
-  text-align: right;
-  cursor: pointer;
-  font-size: 12px;
-}
-
-.category-item:hover {
-  background: var(--tv-bg-hover);
-  color: var(--tv-text-primary);
-}
-
-.category-item.active {
-  background: rgba(41, 98, 255, .15);
-  border-color: rgba(41, 98, 255, .3);
-  color: var(--tv-accent);
-}
-
-.category-item:disabled {
-  opacity: .4;
-  cursor: not-allowed;
-}
-
-.item-icon {
-  width: 25px;
-  min-width: 25px;
-  text-align: center;
-  font-size: 17px;
-}
-
-.item-label {
-  flex: 1;
-}
-
-.item-status {
-  font-size: 10px;
-  color: var(--tv-text-secondary);
+.left-toolbar { position: relative; z-index: 100; flex: none; width: 49px; display: flex; flex-direction: column; align-items: center; min-height: 0; gap: 3px; padding: 7px 0; background: var(--tv-bg-secondary); border-right: 2px solid #0b0e15; overflow-y: auto; scrollbar-width: none; }
+.tool-btn { flex: none; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; color: #bfc8d9; border-radius: 5px; }
+.tool-btn svg { width: 21px; height: 21px; }
+.tool-btn:hover { background: var(--tv-bg-hover); color: white; }
+.tool-btn.active { color: var(--tv-accent); background: var(--tv-selected); }
+.tool-btn:disabled { opacity: .45; }
+.category-trigger { position: relative; }
+.category-trigger::after { content: ''; position: absolute; right: 2px; bottom: 4px; border: 2px solid transparent; border-right-color: #67758e; border-bottom-color: #67758e; }
+.divider { width: 24px; height: 1px; margin: 3px 0; background: var(--tv-border-color); flex: none; }
+.spacer { flex: 1; min-height: 4px; }
+.loading-dot { color: var(--tv-text-secondary); font-size: 12px; }
+.category-popover { position: fixed; top: 59px; left: 54px; width: 250px; max-width: calc(100vw - 62px); max-height: calc(100dvh - 72px); display: flex; flex-direction: column; overflow: hidden; direction: rtl; background: var(--tv-surface); border: 1px solid #354054; border-radius: 8px; box-shadow: 0 12px 36px #05070c88; }
+.popover-header { min-height: 42px; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--tv-border-color); font-size: 13px; }
+.popover-content { padding: 5px; overflow: auto; }
+.category-item { width: 100%; min-height: 34px; display: flex; align-items: center; gap: 8px; padding: 4px 8px; color: #c1cada; text-align: right; font-size: 12px; border-radius: 4px; }
+.category-item:hover { background: var(--tv-bg-hover); }
+.category-item.active { background: var(--tv-selected); color: var(--tv-accent); }
+.item-icon { min-width: 30px; text-align: center; color: #9faecc; font-size: 13px; }
+.item-label { flex: 1; }
+.item-status { color: var(--tv-text-secondary); font-size: 10px; }
+@media (max-width: 590px) {
+  .left-toolbar { width: 39px; padding-block: 4px; gap: 2px; }
+  .tool-btn { width: 31px; height: 33px; }
+  .tool-btn svg { width: 18px; height: 18px; }
+  .category-popover { top: 52px; left: 42px; }
 }
 </style>
