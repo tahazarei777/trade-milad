@@ -4,6 +4,11 @@
     class="liquidation-heatmap"
     aria-label="Liquidation heatmap overlay"
   />
+  <div class="liquidation-legend">
+    <span class="long-key">Long liquidation zones</span>
+    <span class="short-key">Short liquidation zones</span>
+    <a href="https://blockmetric.io/" target="_blank" rel="noopener noreferrer">Data by Blockmetric</a>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -134,9 +139,11 @@ function attachChart(): void {
   if (!chart || chart === activeChart) return
   if (activeChart) {
     activeChart.timeScale().unsubscribeVisibleTimeRangeChange(draw)
+    activeChart.unsubscribeCrosshairMove(draw)
   }
   activeChart = chart
   activeChart.timeScale().subscribeVisibleTimeRangeChange(draw)
+  activeChart.subscribeCrosshairMove(draw)
   draw()
 }
 
@@ -157,12 +164,44 @@ onMounted(() => {
 onBeforeUnmount(() => {
   requestSequence++
   resizeObserver?.disconnect()
-  if (activeChart) activeChart.timeScale().unsubscribeVisibleTimeRangeChange(draw)
+  if (activeChart) {
+    activeChart.timeScale().unsubscribeVisibleTimeRangeChange(draw)
+    activeChart.unsubscribeCrosshairMove(draw)
+  }
   activeChart = null
 })
 </script>
 
 <style scoped>
+.liquidation-legend {
+  position: absolute;
+  z-index: 4;
+  right: 10px;
+  top: 10px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 4px 7px;
+  border: 1px solid #30394a;
+  border-radius: 4px;
+  background: #10141cdd;
+  color: #b8c2d2;
+  font-size: 10px;
+  pointer-events: auto;
+}
+.liquidation-legend span::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-radius: 2px;
+}
+.long-key::before { background: #1cb791; }
+.short-key::before { background: #e85368; }
+.liquidation-legend a { color: #8ca8ff; text-decoration: none; }
+.liquidation-legend a:hover { text-decoration: underline; }
+
 .liquidation-heatmap {
   position: absolute;
   inset: 0;
