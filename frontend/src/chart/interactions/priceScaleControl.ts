@@ -6,27 +6,37 @@ interface Options {
   isFreePan?: () => boolean
 }
 
+type LogicalRange = { from: number; to: number }
+type PriceRange = { from: number; to: number }
+
 export function attachPriceScaleControl(
   chart: IChartApi,
   container: HTMLElement,
   options: Options = {},
 ): () => void {
-  const id = options.priceScaleId ?? 'right'
-  const step = options.zoomStep ?? 1.12
-  const ps = () => chart.priceScale(id)
+  const priceScaleId = options.priceScaleId ?? 'right'
+  const zoomStep = options.zoomStep ?? 1.12
+  const priceScale = () => chart.priceScale(priceScaleId)
+  const timeScale = () => chart.timeScale()
 
   const paneHeight = () =>
-    Math.max(1, container.getBoundingClientRect().height - chart.timeScale().height())
+    Math.max(1, container.getBoundingClientRect().height - timeScale().height())
 
-  function overAxis(cx: number, cy: number): boolean {
+  function isOverPriceAxis(clientX: number, clientY: number): boolean {
     const rect = container.getBoundingClientRect()
-    const width = ps().width() + 6
-    const inPaneY = cy >= rect.top && cy <= rect.bottom - chart.timeScale().height()
-    return inPaneY && cx >= rect.right - width && cx <= rect.right
+    const axisWidth = priceScale().width() + 6
+    const paneBottom = rect.bottom - timeScale().height()
+
+    return (
+      clientY >= rect.top &&
+      clientY <= paneBottom &&
+      clientX >= rect.right - axisWidth &&
+      clientX <= rect.right
+    )
   }
 
-  function zoomY(clientY: number, deltaY: number): void {
-    const range = ps().getVisibleRange()
+  function zoomPriceScale(clientY: number, deltaY: number): void {
+    const range = priceScale().getVisibleRange()
     if (!range) return
 
     const rect = container.getBoundingClientRect()
@@ -35,79 +45,101 @@ export function attachPriceScaleControl(
       Math.max(0, (clientY - rect.top) / paneHeight()),
     )
     const anchor = range.to - fraction * (range.to - range.from)
-    const scale = deltaY > 0 ? step : 1 / step
-    const from = anchor + (range.from - anchor) * scale
-    const to = anchor + (range.to - anchor) * scale
+    const factor = deltaY > 0 ? zoomStep : 1 / zoomStep
+    const from = anchor + (range.from - anchor) * factor
+    const to = anchor + (range.to - anchor) * factor
 
-    if (to > from) {
-      ps().setVisibleRange({ from, to })
-    }
+    if (to > from) priceScale().setVisibleRange({ from, to })
   }
 
   function onWheel(event: WheelEvent): void {
-    if (!overAxis(event.clientX, event.clientY)) return
+    if (!isOverPriceAxis(event.clientX, event.clientY)) return
 
     event.preventDefault()
     event.stopPropagation()
-    zoomY(event.clientY, event.deltaY)
+    zoomPriceScale(event.clientY, event.deltaY)
   }
 
-  // Free Y-pan is only started by a background pointer gesture.
-  // DrawingManager handles pointerdown on the chart element in capture phase
-  // and stops propagation when a drawing/tool is being interacted with.
-  // Listening on the parent in bubble phase lets drawing drags pass through
-  // to DrawingManager without also shifting the chart's price range.
-  const eventHost = container.parentElement ?? container
-
+  let activeDrawingTool = false
   let dragging = false
   let activePointerId: number | null = null
+  let startX = 0
   let startY = 0
-  let startRange: { from: number; to: number } | null = null
+  let startTimeRange: LogicalRange | null = null
+  let startPriceRange: PriceRange | null = null
+  let originalCursor = ''
+
+  function onDrawingControlsState(event: Event): void {
+    const detail = (event as CustomEvent<{ activeTool?: string | null }>).detail
+    activeDrawingTool = Boolean(detail?.activeTool)
+  }
 
   function onPointerDown(event: PointerEvent): void {
     if (
       event.pointerType !== 'mouse' ||
-      event.button !== 0 ||
+      (event.button !== 0 && event.button !== 2) ||
       !(event.target instanceof Node) ||
       !container.contains(event.target) ||
-      overAxis(event.clientX, event.clientY)
+      isOverPriceAxis(event.clientX, event.clientY)
     ) {
       return
     }
 
-    const allow =
-      (options.isFreePan?.() ?? false) ||
-      ps().options().autoScale === false ||
-      event.shiftKey
+    // Left mouse remains available to the active drawing tool.
+    // Right mouse always pans the chart.
+    if (event.button === 0 && activeDrawingTool) return
 
-    if (!allow) return
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.closest('button, input, select, textarea, [data-no-chart-pan]')) return
 
-    const range = ps().getVisibleRange()
-    if (!range) return
+    const timeRange = timeScale().getVisibleLogicalRange()
+    if (!timeRange) return
 
     dragging = true
     activePointerId = event.pointerId
+    startX = event.clientX
     startY = event.clientY
-    startRange = { from: range.from, to: range.to }
+    startTimeRange = { from: timeRange.from, to: timeRange.to }
+
+    // Price movement is manual only in Free mode. Auto keeps fitting prices.
+    const freePan = options.isFreePan?.() ?? false
+    const priceRange = freePan ? priceScale().getVisibleRange() : null
+    startPriceRange = priceRange
+      ? { from: priceRange.from, to: priceRange.to }
+      : null
+
+    originalCursor = container.style.cursor
+    container.classList.add('is-panning')
+    container.style.cursor = 'grabbing'
+
+    event.preventDefault()
+    if (event.button === 2) event.stopPropagation()
   }
 
   function onPointerMove(event: PointerEvent): void {
-    if (
-      !dragging ||
-      !startRange ||
-      event.pointerId !== activePointerId
-    ) {
-      return
+    if (!dragging || event.pointerId !== activePointerId || !startTimeRange) return
+
+    const timeWidth = Math.max(1, timeScale().width())
+    const logicalPerPixel = (startTimeRange.to - startTimeRange.from) / timeWidth
+    const deltaX = (event.clientX - startX) * logicalPerPixel
+
+    timeScale().setVisibleLogicalRange({
+      from: startTimeRange.from - deltaX,
+      to: startTimeRange.to - deltaX,
+    })
+
+    if (startPriceRange) {
+      const pricePerPixel =
+        (startPriceRange.to - startPriceRange.from) / paneHeight()
+      const deltaY = (event.clientY - startY) * pricePerPixel
+
+      priceScale().setVisibleRange({
+        from: startPriceRange.from + deltaY,
+        to: startPriceRange.to + deltaY,
+      })
     }
 
-    const deltaY = event.clientY - startY
-    const pricePerPixel = (startRange.to - startRange.from) / paneHeight()
-    const delta = deltaY * pricePerPixel
-
-    ps().setVisibleRange({
-      from: startRange.from + delta,
-      to: startRange.to + delta,
-    })
+    event.preventDefault()
   }
 
   function stopDragging(event?: PointerEvent): void {
@@ -121,32 +153,36 @@ export function attachPriceScaleControl(
 
     dragging = false
     activePointerId = null
-    startRange = null
+    startTimeRange = null
+    startPriceRange = null
+    container.classList.remove('is-panning')
+    container.style.cursor = originalCursor
   }
 
-  container.addEventListener('wheel', onWheel, {
-    passive: false,
-    capture: true,
-  })
+  function onContextMenu(event: MouseEvent): void {
+    if (container.contains(event.target as Node)) event.preventDefault()
+  }
 
-  // Important: bubble phase on the wrapper, not capture phase on the chart.
-  // DrawingManager can stop events for drawing selection and drag gestures.
   const onBlur = () => stopDragging()
 
-  eventHost.addEventListener('pointerdown', onPointerDown)
-  window.addEventListener('pointermove', onPointerMove)
+  container.addEventListener('wheel', onWheel, { passive: false, capture: true })
+  container.addEventListener('pointerdown', onPointerDown, true)
+  container.addEventListener('contextmenu', onContextMenu)
+  window.addEventListener('pointermove', onPointerMove, { passive: false })
   window.addEventListener('pointerup', stopDragging)
   window.addEventListener('pointercancel', stopDragging)
   window.addEventListener('blur', onBlur)
+  window.addEventListener('trade:drawing-controls-state', onDrawingControlsState)
 
   return () => {
-    container.removeEventListener('wheel', onWheel, {
-      capture: true,
-    } as EventListenerOptions)
-    eventHost.removeEventListener('pointerdown', onPointerDown)
+    stopDragging()
+    container.removeEventListener('wheel', onWheel, true)
+    container.removeEventListener('pointerdown', onPointerDown, true)
+    container.removeEventListener('contextmenu', onContextMenu)
     window.removeEventListener('pointermove', onPointerMove)
     window.removeEventListener('pointerup', stopDragging)
     window.removeEventListener('pointercancel', stopDragging)
     window.removeEventListener('blur', onBlur)
+    window.removeEventListener('trade:drawing-controls-state', onDrawingControlsState)
   }
 }
