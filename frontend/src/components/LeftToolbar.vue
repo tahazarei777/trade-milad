@@ -104,7 +104,7 @@
               :disabled="!drawingPluginReady"
               @click.stop="openToolSettings(item.id)"
           >
-            <UiIcon name="settings" :size="15" />
+            <UiIcon name="bookmark" :size="15" />
           </button>
         </div>
       </div>

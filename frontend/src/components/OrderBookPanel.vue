@@ -8,7 +8,7 @@
       </button>
       <div class="book-tools">
         <select v-model.number="rowCount" aria-label="تعداد ردیف‌ها">
-          <option :value="10">10</option><option :value="15">15</option><option :value="25">25</option><option :value="50">50</option>
+          <option :value="5">5</option><option :value="10">10</option><option :value="15">15</option><option :value="25">25</option><option :value="50">50</option>
         </select>
         <span class="connection" :class="status" :title="statusText">●</span>
       </div>
