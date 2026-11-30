@@ -16,8 +16,6 @@
         </span>
         <span class="bar-change">{{ formatChange(changeSince(candle?.open, candle?.close)) }}</span>
       </div>
-      <RsiIndicator :candles="displayCandles" :revision="market.candleRevision" :timeframe="interval" />
-      <TripleSmaIndicator :candles="displayCandles" :revision="market.candleRevision" :timeframe="interval" />
     </header>
     <div class="chart-wrapper">
 
@@ -90,8 +88,6 @@ import UiIcon from '../components/UiIcon.vue'
 import {assetInfo, changeSince, formatChange, formatPrice, formatVolume} from '../market_display'
 import TradingViewChart from '../components/TradingViewChart.vue'
 import LiquidationHeatmapOverlay from '../components/LiquidationHeatmapOverlay.vue'
-import RsiIndicator from '../components/RsiIndicator.vue'
-import TripleSmaIndicator from '../components/TripleSmaIndicator.vue'
 import ChartAppearanceSettings from '../components/ChartAppearanceSettings.vue'
 import { DEFAULT_CHART_APPEARANCE, type ChartAppearanceSettings as ChartAppearance } from '../types/chart-settings'
 import { getCachedChartSettings, saveChartSettings, syncChartSettings } from '../services/chart-settings.service'
