@@ -80,7 +80,7 @@ interface Settings {
   visibility: Record<VisibilityKey, boolean>
 }
 type Line = ISeriesApi<'Line'>
-type Instance = { rsi: Line; ma: Line; upperBand: Line; lowerBand: Line; background: ISeriesApi<'Baseline'>; levels: Array<ReturnType<Line['createPriceLine']>>; markers: ReturnType<typeof createSeriesMarkers> }
+type Instance = { rsi: Line; ma: Line; upperBand: Line; lowerBand: Line; background: ISeriesApi<'Baseline'>; overboughtGradient: ISeriesApi<'Baseline'>; oversoldGradient: ISeriesApi<'Baseline'>; levels: Array<ReturnType<Line['createPriceLine']>>; markers: ReturnType<typeof createSeriesMarkers> }
 const props = defineProps<{ candles: Candle[]; revision: number; timeframe: string }>()
 const context = useChartContextStore()
 const key = 'trade-milad-rsi-indicators-v2'
@@ -153,7 +153,7 @@ function rgba(hex:string,opacity:number){const value=hex.replace('#','');const n
 function create(item:Settings,chart:IChartApi):Instance {
   const pane=chart.panes().length
   const background=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:30},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(126,87,194,0.08)',topFillColor2:'rgba(126,87,194,0.08)',bottomFillColor1:'rgba(126,87,194,0.08)',bottomFillColor2:'rgba(126,87,194,0.08)',priceLineVisible:false,lastValueVisible:false},pane)
-  const rsi=chart.addSeries(LineSeries,{color:item.style.rsiColor,lineWidth:item.style.rsiWidth as 1|2|3|4,priceLineVisible:false,lastValueVisible:true,crosshairMarkerVisible:true,title:'RSI',autoscaleInfoProvider:()=>({priceRange:{minValue:0,maxValue:100}}),priceFormat:{type:'custom',minMove:0.01,formatter:(v:number)=>v.toFixed(item.style.precision)}},pane)
+  const overboughtGradient=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:70},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(242,54,69,0.08)',topFillColor2:'rgba(242,54,69,0.08)',bottomFillColor1:'rgba(242,54,69,0.08)',bottomFillColor2:'rgba(242,54,69,0.08)',priceLineVisible:false,lastValueVisible:false},pane);\n  const oversoldGradient=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:30},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(8,153,129,0.08)',topFillColor2:'rgba(8,153,129,0.08)',bottomFillColor1:'rgba(8,153,129,0.08)',bottomFillColor2:'rgba(8,153,129,0.08)',priceLineVisible:false,lastValueVisible:false},pane);\n  const rsi=chart.addSeries(LineSeries,{color:item.style.rsiColor,lineWidth:item.style.rsiWidth as 1|2|3|4,priceLineVisible:false,lastValueVisible:true,crosshairMarkerVisible:true,title:'RSI',autoscaleInfoProvider:()=>({priceRange:{minValue:0,maxValue:100}}),priceFormat:{type:'custom',minMove:0.01,formatter:(v:number)=>v.toFixed(item.style.precision)}},pane)
   const ma=chart.addSeries(LineSeries,{color:item.style.maColor,lineWidth:item.style.maWidth as 1|2|3|4,priceLineVisible:false,lastValueVisible:false,title:'RSI-based MA'},pane)
   const upperBand=chart.addSeries(LineSeries,{color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,priceLineVisible:false,lastValueVisible:false,title:'Upper Bollinger Band'},pane)
   const lowerBand=chart.addSeries(LineSeries,{color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,priceLineVisible:false,lastValueVisible:false,title:'Lower Bollinger Band'},pane)
@@ -161,7 +161,7 @@ function create(item:Settings,chart:IChartApi):Instance {
   const markers=createSeriesMarkers(rsi,[])
   rsi.priceScale().applyOptions({autoScale:true,scaleMargins:{top:0.02,bottom:0.02}})
   chart.panes()[pane]?.setHeight(145)
-  return{rsi,ma,upperBand,lowerBand,background,levels,markers}
+  return{rsi,ma,upperBand,lowerBand,background,overboughtGradient,oversoldGradient,levels,markers}
 }
 function sync(item:Settings,chart:IChartApi){
   let inst=instances.get(item.id);if(!inst){inst=create(item,chart);instances.set(item.id,inst)}
@@ -172,17 +172,17 @@ function sync(item:Settings,chart:IChartApi){
   inst.ma.setData(visible&&item.style.showMa&&item.inputs.maType!=='none'?ma:[])
   inst.upperBand.setData(visible&&item.style.showBollinger&&item.inputs.maType==='sma-bb'?bb.upper:[])
   inst.lowerBand.setData(visible&&item.style.showBollinger&&item.inputs.maType==='sma-bb'?bb.lower:[])
-  inst.background.setData(visible&&item.style.showBackground?data.map(c=>({time:time(c),value:70})):[])
+  inst.background.setData(visible&&item.style.showBackground?data.map(c=>({time:time(c),value:70})):[])\n  inst.overboughtGradient.setData(visible&&item.style.showOverboughtGradient?data.map(c=>({time:time(c),value:100})):[])\n  inst.oversoldGradient.setData(visible&&item.style.showOversoldGradient?data.map(c=>({time:time(c),value:0})):[])
   inst.rsi.applyOptions({color:item.style.rsiColor,lineWidth:item.style.rsiWidth as 1|2|3|4,visible:visible&&item.style.showRsi})
   inst.ma.applyOptions({color:item.style.maColor,lineWidth:item.style.maWidth as 1|2|3|4,visible:visible&&item.style.showMa&&item.inputs.maType!=='none'})
   inst.upperBand.applyOptions({color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,visible:visible&&item.style.showBollinger&&item.inputs.maType==='sma-bb'})
   inst.lowerBand.applyOptions({color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,visible:visible&&item.style.showBollinger&&item.inputs.maType==='sma-bb'})
-  inst.background.applyOptions({topFillColor1:rgba(item.style.backgroundColor,item.style.backgroundOpacity/100),topFillColor2:rgba(item.style.backgroundColor,item.style.backgroundOpacity/100),bottomFillColor1:rgba(item.style.backgroundColor,item.style.backgroundOpacity/100),bottomFillColor2:rgba(item.style.backgroundColor,item.style.backgroundOpacity/100),visible:visible&&item.style.showBackground})
+  inst.background.applyOptions({topFillColor1:rgba(item.style.backgroundColor,item.style.backgroundOpacity/100),topFillColor2:rgba(item.style.backgroundColor,item.style.backgroundOpacity/100),bottomFillColor1:rgba(item.style.backgroundColor,item.style.backgroundOpacity/100),bottomFillColor2:rgba(item.style.backgroundColor,item.style.backgroundOpacity/100),visible:visible&&item.style.showBackground})\n  inst.overboughtGradient.applyOptions({topFillColor1:rgba(item.style.overboughtGradientColor,item.style.overboughtGradientOpacity/100),topFillColor2:rgba(item.style.overboughtGradientColor,item.style.overboughtGradientOpacity/100),visible:visible&&item.style.showOverboughtGradient})\n  inst.oversoldGradient.applyOptions({bottomFillColor1:rgba(item.style.oversoldGradientColor,item.style.oversoldGradientOpacity/100),bottomFillColor2:rgba(item.style.oversoldGradientColor,item.style.oversoldGradientOpacity/100),visible:visible&&item.style.showOversoldGradient})
   const levelSettings=[{show:item.style.showUpper,color:item.style.upperColor,style:item.style.upperLine,value:item.style.upperValue,title:String(item.style.upperValue)},{show:item.style.showMiddle,color:item.style.middleColor,style:item.style.middleLine,value:item.style.middleValue,title:String(item.style.middleValue)},{show:item.style.showLower,color:item.style.lowerColor,style:item.style.lowerLine,value:item.style.lowerValue,title:String(item.style.lowerValue)}]
   inst.levels.forEach((line,i)=>line.applyOptions({price:levelSettings[i].value,color:levelSettings[i].color,lineStyle:lineStyle(levelSettings[i].style),axisLabelVisible:visible&&item.style.showScaleLabels&&levelSettings[i].show,lineVisible:visible&&levelSettings[i].show,title:levelSettings[i].title}))
   inst.markers.setMarkers((visible&&item.inputs.divergence?divergences(data,rsi):[]) as Parameters<typeof inst.markers.setMarkers>[0])
 }
-function remove(id:string){const chart=context.chart as IChartApi|null,inst=instances.get(id);if(!chart||!inst)return;[inst.rsi,inst.ma,inst.upperBand,inst.lowerBand,inst.background].forEach(s=>{try{chart.removeSeries(s)}catch{}});instances.delete(id)}
+function remove(id:string){const chart=context.chart as IChartApi|null,inst=instances.get(id);if(!chart||!inst)return;[inst.rsi,inst.ma,inst.upperBand,inst.lowerBand,inst.background,inst.overboughtGradient,inst.oversoldGradient].forEach(s=>{try{chart.removeSeries(s)}catch{}});instances.delete(id)}
 function syncAll(){const chart=context.chart as IChartApi|null;if(!chart)return;settings.forEach(item=>{if(item.enabled||instances.has(item.id))sync(item,chart)});[...instances.keys()].forEach(id=>{if(!settings.some(x=>x.id===id))remove(id)})}
 function addIndicator(){const item=defaults(crypto.randomUUID());settings.push(item);editingId.value=item.id;activeTab.value='inputs'}
 function openSettings(id:string){editingId.value=id;activeTab.value='inputs'}
