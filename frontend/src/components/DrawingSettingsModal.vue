@@ -1,4 +1,5 @@
 <template>
+  <Teleport to="body">
   <div
     v-if="visible"
     class="settings-backdrop"
@@ -163,6 +164,7 @@
       </footer>
     </section>
   </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
