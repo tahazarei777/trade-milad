@@ -15,7 +15,7 @@
       <section class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="rsi-modal-title">
         <header><div><strong id="rsi-modal-title">تنظیمات RSI</strong><small>Relative Strength Index</small></div><button class="close" type="button" @click="cancelSettings">×</button></header>
         <nav class="tabs">
-          <button v-for="tab in tabs" :key="tab.id" :class="{ active: activeTab === tab.id }" type="button" @click="activeTab = tab.id">{{ tab.label }}</button>
+          <button v-for="tab in tabs" :key="tab.id" :class="{ active: activeTab === tab.id }" type="button" @click="activeTab.value = tab.id">{{ tab.label }}</button>
         </nav>
 
         <div v-if="activeTab === 'inputs'" class="tab-content">
@@ -80,7 +80,7 @@ interface Settings {
   visibility: Record<VisibilityKey, boolean>
 }
 type Line = ISeriesApi<'Line'>
-type Instance = { rsi: Line; ma: Line; upperBand: Line; lowerBand: Line; background: ISeriesApi<'Baseline'>; bbFillUpper: ISeriesApi<'Baseline'>; bbFillLower: ISeriesApi<'Baseline'>; overboughtGradient: ISeriesApi<'Baseline'>; oversoldGradient: ISeriesApi<'Baseline'>; levels: Array<ReturnType<Line['createPriceLine']>>; markers: ReturnType<typeof createSeriesMarkers>; divergenceLines: Line[]; pane: number }
+type Instance = { rsi: Line; ma: Line; upperBand: Line; lowerBand: Line; background: ISeriesApi<'Baseline'>; bbFillUpper: ISeriesApi<'Baseline'>; bbFillLower: ISeriesApi<'Baseline'>; overboughtGradient: ISeriesApi<'Baseline'>; oversoldGradient: ISeriesApi<'Baseline'>; levels: Array<ReturnType<Line['createPriceLine']>>; markers: ReturnType<typeof createSeriesMarkers<UTCTimestamp>>; divergenceLines: Line[]; pane: number }
 const props = defineProps<{ candles: Candle[]; revision: number; timeframe: string }>()
 const context = useChartContextStore()
 const key = 'trade-milad-rsi-indicators-v2'
@@ -153,17 +153,17 @@ function lineStyle(s:string){return s==='dashed'?LineStyle.Dashed:s==='dotted'?L
 function rgba(hex:string,opacity:number){const value=hex.replace('#','');const n=parseInt(value.length===3?value.split('').map(x=>x+x).join(''):value,16);return 'rgba('+(n>>16)+','+((n>>8)&255)+','+(n&255)+','+opacity+')'}
 function create(item:Settings,chart:IChartApi):Instance {
   const pane=chart.panes().length
-  const background=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:30},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(126,87,194,0.08)',topFillColor2:'rgba(126,87,194,0.08)',bottomFillColor1:'rgba(126,87,194,0.08)',bottomFillColor2:'rgba(126,87,194,0.08)',priceLineVisible:false,lastValueVisible:false},pane)
-  const bbFillUpper=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:50},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(38,166,154,0.08)',topFillColor2:'rgba(38,166,154,0.08)',bottomFillColor1:'rgba(38,166,154,0.08)',bottomFillColor2:'rgba(38,166,154,0.08)',priceLineVisible:false,lastValueVisible:false},pane);
-  const bbFillLower=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:50},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(38,166,154,0.08)',topFillColor2:'rgba(38,166,154,0.08)',bottomFillColor1:'rgba(38,166,154,0.08)',bottomFillColor2:'rgba(38,166,154,0.08)',priceLineVisible:false,lastValueVisible:false},pane);
-  const overboughtGradient=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:70},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(242,54,69,0.08)',topFillColor2:'rgba(242,54,69,0.08)',bottomFillColor1:'rgba(242,54,69,0.08)',bottomFillColor2:'rgba(242,54,69,0.08)',priceLineVisible:false,lastValueVisible:false},pane);
-  const oversoldGradient=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:30},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(8,153,129,0.08)',topFillColor2:'rgba(8,153,129,0.08)',bottomFillColor1:'rgba(8,153,129,0.08)',bottomFillColor2:'rgba(8,153,129,0.08)',priceLineVisible:false,lastValueVisible:false},pane);
+  const background=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:30},lineVisible:false,topFillColor1:'rgba(126,87,194,0.08)',topFillColor2:'rgba(126,87,194,0.08)',bottomFillColor1:'rgba(126,87,194,0.08)',bottomFillColor2:'rgba(126,87,194,0.08)',priceLineVisible:false,lastValueVisible:false},pane)
+  const bbFillUpper=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:50},lineVisible:false,topFillColor1:'rgba(38,166,154,0.08)',topFillColor2:'rgba(38,166,154,0.08)',bottomFillColor1:'rgba(38,166,154,0.08)',bottomFillColor2:'rgba(38,166,154,0.08)',priceLineVisible:false,lastValueVisible:false},pane);
+  const bbFillLower=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:50},lineVisible:false,topFillColor1:'rgba(38,166,154,0.08)',topFillColor2:'rgba(38,166,154,0.08)',bottomFillColor1:'rgba(38,166,154,0.08)',bottomFillColor2:'rgba(38,166,154,0.08)',priceLineVisible:false,lastValueVisible:false},pane);
+  const overboughtGradient=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:70},lineVisible:false,topFillColor1:'rgba(242,54,69,0.08)',topFillColor2:'rgba(242,54,69,0.08)',bottomFillColor1:'rgba(242,54,69,0.08)',bottomFillColor2:'rgba(242,54,69,0.08)',priceLineVisible:false,lastValueVisible:false},pane);
+  const oversoldGradient=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:30},lineVisible:false,topFillColor1:'rgba(8,153,129,0.08)',topFillColor2:'rgba(8,153,129,0.08)',bottomFillColor1:'rgba(8,153,129,0.08)',bottomFillColor2:'rgba(8,153,129,0.08)',priceLineVisible:false,lastValueVisible:false},pane);
   const rsi=chart.addSeries(LineSeries,{color:item.style.rsiColor,lineWidth:item.style.rsiWidth as 1|2|3|4,priceLineVisible:false,lastValueVisible:item.style.showStatusLine,crosshairMarkerVisible:true,title:'RSI',autoscaleInfoProvider:()=>({priceRange:{minValue:0,maxValue:100}}),priceFormat:{type:'custom',minMove:0.01,formatter:(v:number)=>v.toFixed(item.style.precision)}},pane)
   const ma=chart.addSeries(LineSeries,{color:item.style.maColor,lineWidth:item.style.maWidth as 1|2|3|4,priceLineVisible:false,lastValueVisible:false,title:'RSI-based MA'},pane)
   const upperBand=chart.addSeries(LineSeries,{color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,priceLineVisible:false,lastValueVisible:false,title:'Upper Bollinger Band'},pane)
   const lowerBand=chart.addSeries(LineSeries,{color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,priceLineVisible:false,lastValueVisible:false,title:'Lower Bollinger Band'},pane)
   const levels=[rsi.createPriceLine({price:item.style.upperValue,color:item.style.upperColor,lineWidth:1,lineStyle:lineStyle(item.style.upperLine),axisLabelVisible:true,title:String(item.style.upperValue)}),rsi.createPriceLine({price:item.style.middleValue,color:item.style.middleColor,lineWidth:1,lineStyle:lineStyle(item.style.middleLine),axisLabelVisible:false,title:String(item.style.middleValue)}),rsi.createPriceLine({price:item.style.lowerValue,color:item.style.lowerColor,lineWidth:1,lineStyle:lineStyle(item.style.lowerLine),axisLabelVisible:true,title:String(item.style.lowerValue)})]
-  const markers=createSeriesMarkers(rsi,[])
+  const markers=createSeriesMarkers<UTCTimestamp>(rsi,[])
   rsi.priceScale().applyOptions({autoScale:true,scaleMargins:{top:0.02,bottom:0.02}})
   chart.panes()[pane]?.setHeight(145)
   return{rsi,ma,upperBand,lowerBand,background,bbFillUpper,bbFillLower,overboughtGradient,oversoldGradient,levels,markers,divergenceLines:[],pane}
@@ -194,7 +194,7 @@ function sync(item:Settings,chart:IChartApi){
   const levelSettings=[{show:item.style.showUpper,color:item.style.upperColor,style:item.style.upperLine,value:item.style.upperValue,title:String(item.style.upperValue)},{show:item.style.showMiddle,color:item.style.middleColor,style:item.style.middleLine,value:item.style.middleValue,title:String(item.style.middleValue)},{show:item.style.showLower,color:item.style.lowerColor,style:item.style.lowerLine,value:item.style.lowerValue,title:String(item.style.lowerValue)}]
   inst.levels.forEach((line,i)=>line.applyOptions({price:levelSettings[i].value,color:levelSettings[i].color,lineStyle:lineStyle(levelSettings[i].style),axisLabelVisible:visible&&item.style.showScaleLabels&&levelSettings[i].show,lineVisible:visible&&levelSettings[i].show,title:levelSettings[i].title}))
   const divergenceResult=visible&&item.inputs.divergence?divergences(data,rsi):{markers:[],bullish:[],bearish:[]}
-  inst.markers.setMarkers(divergenceResult.markers as Parameters<typeof inst.markers.setMarkers>[0])
+  inst.markers.setMarkers(divergenceResult.markers as unknown as Parameters<typeof inst.markers.setMarkers>[0])
   inst.divergenceLines.forEach(line=>{try{chart.removeSeries(line)}catch{}});inst.divergenceLines=[]
   for(const segment of [...divergenceResult.bullish,...divergenceResult.bearish]){const bullish=segment[1].value>segment[0].value;const line=chart.addSeries(LineSeries,{color:bullish?'#089981':'#f23645',lineWidth:2,lineStyle:LineStyle.Solid,priceLineVisible:false,lastValueVisible:false,pointMarkersVisible:false,title:''},inst.pane);line.setData(segment);inst.divergenceLines.push(line)}
 }
