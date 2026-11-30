@@ -95,9 +95,6 @@ let renderedMarketKey: string | null = null
 // When true, the first successful dataset must start at the latest candles.
 let needsInitialRange = true
 
-const UP_COLOR = '#2cb69c'
-const DOWN_COLOR = '#f06476'
-
 function priceScaleMode(mode: ChartAppearanceSettings['priceScaleMode']): PriceScaleMode {
   if (mode === 'logarithmic') return PriceScaleMode.Logarithmic
   if (mode === 'percentage') return PriceScaleMode.Percentage
