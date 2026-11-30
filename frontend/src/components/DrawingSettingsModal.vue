@@ -268,17 +268,20 @@ function setPathValue(root: Record<string, unknown>, path: string, value: unknow
 
     const nextPart = parts[index + 1];
     const nextShouldBeArray = /^\d+$/.test(nextPart);
-    let child: unknown;
+    let existingChild: unknown;
 
     if (Array.isArray(current) && arrayIndex >= 0) {
-      child = current[arrayIndex];
+      existingChild = current[arrayIndex];
     } else if (!Array.isArray(current)) {
-      child = current[part];
+      existingChild = current[part];
     } else {
       return;
     }
 
-    if (!isContainer(child)) {
+    let child: MutableContainer;
+    if (isContainer(existingChild)) {
+      child = existingChild;
+    } else {
       child = nextShouldBeArray ? [] : {};
       if (Array.isArray(current) && arrayIndex >= 0) {
         current[arrayIndex] = child;
