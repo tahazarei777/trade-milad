@@ -198,6 +198,10 @@ export class DrawingEngineHost {
       ...getDrawingToolStyleDefaults(kind),
     }))
 
+    // Register before DrawingManager so this capture listener gets the
+    // selected-object double-click before its built-in text-edit listener.
+    this.container.addEventListener('dblclick', this.onDrawingDoubleClick, true)
+
     this.manager = new DrawingManager(this.chart, this.series, {
       magnet: this.magnet,
       stayInDrawingMode: this.keepDrawing,
@@ -206,7 +210,6 @@ export class DrawingEngineHost {
       interactive: true,
     })
 
-    this.container.addEventListener('dblclick', this.onDrawingDoubleClick, true)
     this.attachManagerEvents()
     window.addEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.addEventListener('trade:drawing-action', this.onDrawingAction)
