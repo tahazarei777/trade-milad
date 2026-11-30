@@ -13,6 +13,7 @@
       <button class="add-sma" type="button" @click="addIndicator">＋ افزودن Triple SMA</button>
     </div>
 
+    <Teleport to="body">
     <div v-if="editing" class="modal-backdrop" @pointerdown.self="cancelSettings">
       <section class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="sma-modal-title">
         <header>
@@ -20,7 +21,7 @@
           <button class="close" type="button" @click="cancelSettings">×</button>
         </header>
         <nav class="tabs">
-          <button v-for="tab in tabs" :key="tab.id" :class="{ active: activeTab.value === tab.id }" type="button" @click="activeTab.value = tab.id">{{ tab.label }}</button>
+          <button v-for="tab in tabs" :key="tab.id" :class="{ active: activeTab === tab.id }" type="button" @click="activeTab = tab.id">{{ tab.label }}</button>
         </nav>
 
         <div v-if="activeTab === 'inputs'" class="tab-content">
@@ -71,11 +72,12 @@
         </footer>
       </section>
     </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { LineSeries, LineStyle } from 'lightweight-charts'
 import type { IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts'
 import type { Candle } from '../types'
@@ -176,7 +178,7 @@ function loadSettings(): Settings[] {
 const settings = reactive<Settings[]>(loadSettings())
 const instances = new Map<string, Instance>()
 const editingId = reactive<{ value: string | null }>({ value: null })
-const activeTab = reactive<{ value: 'inputs' | 'style' | 'visibility' }>({ value: 'inputs' })
+const activeTab = ref<'inputs' | 'style' | 'visibility'>('inputs')
 const snapshot = reactive<{ value: string }>({ value: '' })
 const editing = computed(() => editingId.value !== null)
 const current = computed(() => settings.find(item => item.id === editingId.value) || settings[0] || defaults(''))
@@ -305,7 +307,7 @@ function toggle(item: Settings): void {
 function addIndicator(): void {
   const item = defaults(crypto.randomUUID())
   settings.push(item)
-  snapshot.value = JSON.stringify(item)
+  snapshot.value = ''
   editingId.value = item.id
   activeTab.value = 'inputs'
 }
@@ -318,9 +320,13 @@ function openSettings(id: string): void {
 }
 function cancelSettings(): void {
   const id = editingId.value
-  const item = settings.find(entry => entry.id === id)
+  const index = settings.findIndex(entry => entry.id === id)
+  const item = index >= 0 ? settings[index] : undefined
   if (item && snapshot.value) {
     try { Object.assign(item, JSON.parse(snapshot.value) as Settings) } catch { /* invalid snapshot */ }
+  } else if (item) {
+    removeSeries(id as string)
+    settings.splice(index, 1)
   }
   editingId.value = null
   snapshot.value = ''
