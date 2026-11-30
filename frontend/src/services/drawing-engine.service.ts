@@ -7,7 +7,7 @@
 } from 'lightweight-charts-drawing'
 
 import type { IChartApi, ISeriesApi } from 'lightweight-charts'
-import { getPositionToolSettings, type PositionSettingsForm } from './drawing-settings.service'
+import { getDrawingToolStyleDefaults, getPositionToolSettings, type DrawingSettingsForm } from './drawing-settings.service'
 
 type MarketIdentity = {
   exchange: string
@@ -191,10 +191,11 @@ export class DrawingEngineHost {
 
     // Preserve the app's gold drawing colour while retaining the library's
     // per-tool factory defaults for the other style properties.
-    setDefaultStyleOverride(() => ({
+    setDefaultStyleOverride((kind) => ({
       color: '#f0b90b',
       width: 2,
       lineStyle: 'solid',
+      ...getDrawingToolStyleDefaults(kind),
     }))
 
     this.manager = new DrawingManager(this.chart, this.series, {
@@ -209,6 +210,8 @@ export class DrawingEngineHost {
     window.addEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.addEventListener('trade:drawing-action', this.onDrawingAction)
     window.addEventListener('trade:drawing-settings-apply', this.onDrawingSettingsApply)
+    this.chart.chartElement().addEventListener('pointerdown', this.onDrawingRightPointerDown, true)
+    this.chart.chartElement().addEventListener('contextmenu', this.onDrawingContextMenu, true)
     window.addEventListener('keydown', this.onUndoRedoKey)
 
     await this.loadDrawings()
@@ -297,80 +300,112 @@ export class DrawingEngineHost {
     this.manager.update({ ...drawing, style } as any)
   }
 
+  private readonly onDrawingRightPointerDown = (event: PointerEvent): void => {
+    if (event.button !== 2 || !this.manager) return
+    // A right click on a drawing is reserved for its settings dialog. Right-drag
+    // on empty chart space remains available to the chart pan controller.
+    if (this.manager.hoveredId()) event.stopPropagation()
+  }
+
+  private readonly onDrawingContextMenu = (event: MouseEvent): void => {
+    if (!this.manager) return
+    const drawingId = this.manager.hoveredId()
+    if (!drawingId) return
+
+    const drawing = this.manager.get(drawingId)
+    if (!drawing) return
+
+    event.preventDefault()
+    event.stopPropagation()
+    this.manager.select([drawingId])
+
+    window.dispatchEvent(new CustomEvent('trade:drawing-settings-request', {
+      detail: {
+        drawing: {
+          id: drawing.id,
+          kind: drawing.kind,
+          points: drawing.points.map(point => ({ ...point })),
+          style: { ...drawing.style },
+          text: drawing.text ?? '',
+          name: drawing.name ?? '',
+        },
+      },
+    }))
+  }
+
   private readonly onDrawingSettingsApply = (event: Event): void => {
     if (!this.manager) return
 
     const detail = (event as CustomEvent<{
       drawingId?: string
-      values?: PositionSettingsForm
+      values?: DrawingSettingsForm
     }>).detail
     if (!detail?.drawingId || !detail.values) return
 
-    const drawing = (this.manager.drawings() as any[])
-      .find(item => item.id === detail.drawingId)
+    const drawing = this.manager.get(detail.drawingId) as any
     if (!drawing) {
-      this.notify('تنظیمات موقعیت', 'این شکل دیگر روی چارت وجود ندارد.', 'warning')
+      this.notify('تنظیمات ترسیم', 'این شکل دیگر روی چارت وجود ندارد.', 'warning')
       return
     }
     if (drawing.locked) {
-      this.notify('ترسیم قفل‌شده', 'ابتدا قفل این موقعیت را باز کن.', 'warning')
+      this.notify('ترسیم قفل‌شده', 'ابتدا قفل این شکل را باز کن.', 'warning')
       return
     }
-
-    const direction = drawing.kind === 'long-position'
-      ? 'long'
-      : drawing.kind === 'short-position'
-        ? 'short'
-        : null
-    if (!direction || !Array.isArray(drawing.points) || drawing.points.length < 2) return
 
     const values = detail.values
-    const entryPrice = Number(values.entryPrice)
-    const stopPrice = Number(values.stopPrice)
-    const targetPrice = Number(values.targetPrice)
-    const validPrices = [entryPrice, stopPrice, targetPrice]
-      .every(value => Number.isFinite(value) && value > 0)
-    const validDirection = direction === 'long'
-      ? stopPrice < entryPrice && targetPrice > entryPrice
-      : targetPrice < entryPrice && stopPrice > entryPrice
-    const validRisk = [
-      values.accountSize,
-      values.riskPercent,
-      values.leverage,
-      values.lotSize,
-    ].every(value => Number.isFinite(Number(value)) && Number(value) > 0)
-      && Number(values.riskPercent) <= 100
-    const validTransparency = [
-      values.stopTransparency,
-      values.targetTransparency,
-    ].every(value => Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 100)
-
-    if (!validPrices || !validDirection || !validRisk || !validTransparency) {
-      this.notify('تنظیمات موقعیت', 'مقادیر واردشده معتبر نیستند؛ تنظیمات ذخیره نشد.', 'warning')
-      return
-    }
-
-    const points = drawing.points.map((point: any, index: number) => (
-      index < 2 ? { ...point, price: entryPrice } : { ...point }
-    ))
     const style = {
       ...(drawing.style ?? {}),
-      stopLevel: Math.abs(entryPrice - stopPrice),
-      profitLevel: Math.abs(targetPrice - entryPrice),
-      accountSize: Number(values.accountSize),
-      riskPercent: Number(values.riskPercent),
-      leverage: Number(values.leverage),
-      lotSize: Number(values.lotSize),
-      stopColor: values.stopColor,
-      targetColor: values.targetColor,
-      stopTransparency: Number(values.stopTransparency),
-      targetTransparency: Number(values.targetTransparency),
-      showStats: values.showStats === true,
-      compactStats: values.compactStats === true,
+      ...(values.style ?? {}),
+    }
+    let points = Array.isArray(drawing.points)
+      ? drawing.points.map((point: any) => ({ ...point }))
+      : []
+
+    const isLong = drawing.kind === 'long-position'
+    const isShort = drawing.kind === 'short-position'
+    if (isLong || isShort) {
+      const entryPrice = Number(values.entryPrice)
+      const stopPrice = Number(values.stopPrice)
+      const targetPrice = Number(values.targetPrice)
+      const validPrices = [entryPrice, stopPrice, targetPrice]
+        .every(value => Number.isFinite(value) && value > 0)
+      const validDirection = isLong
+        ? stopPrice < entryPrice && targetPrice > entryPrice
+        : targetPrice < entryPrice && stopPrice > entryPrice
+      const validRisk = [
+        values.accountSize,
+        values.riskPercent,
+        values.leverage,
+        values.lotSize,
+      ].every(value => Number.isFinite(Number(value)) && Number(value) > 0)
+        && Number(values.riskPercent) <= 100
+
+      if (!validPrices || !validDirection || !validRisk || points.length < 2) {
+        this.notify('تنظیمات موقعیت', 'قیمت ورود، حد سود، حد ضرر یا مقادیر ریسک معتبر نیستند.', 'warning')
+        return
+      }
+
+      points = points.map((point: any, index: number) => (
+        index < 2 ? { ...point, price: entryPrice } : point
+      ))
+      style.stopLevel = Math.abs(entryPrice - stopPrice)
+      style.profitLevel = Math.abs(targetPrice - entryPrice)
+      style.accountSize = Number(values.accountSize)
+      style.riskPercent = Number(values.riskPercent)
+      style.leverage = Number(values.leverage)
+      style.lotSize = Number(values.lotSize)
     }
 
-    this.manager.update({ ...drawing, points, style } as any)
-    this.notify('تنظیمات موقعیت', 'قیمت ورود، حد سود و حد ضرر روی چارت اعمال شد.', 'success')
+    const updated: any = { ...drawing, points, style }
+    if (values.text !== undefined && (drawing.text !== undefined || values.text.trim())) {
+      updated.text = values.text
+    }
+    if (values.name !== undefined) {
+      updated.name = values.name.trim() || undefined
+    }
+
+    this.manager.update(updated)
+    this.notify('تنظیمات ترسیم', 'تغییرات روی همین شکل اعمال و ذخیره شد.', 'success')
   }
 
   private readonly onToolSelect = (event: Event): void => {
@@ -931,14 +966,11 @@ export class DrawingEngineHost {
       const settings = document.createElement('button')
       settings.type = 'button'
       settings.textContent = '⚙'
-      settings.title = 'تنظیمات موقعیت'
-      const supportsPositionSettings =
-        drawing.kind === 'long-position' || drawing.kind === 'short-position'
-      settings.hidden = !supportsPositionSettings
+      settings.title = 'تنظیمات ترسیم'
       settings.disabled = drawing.locked === true
       settings.style.cssText = 'border:1px solid #454d5b;border-radius:4px;background:#202635;color:#d1d4dc;padding:4px 6px;cursor:pointer'
       settings.addEventListener('click', () => {
-        if (!supportsPositionSettings || drawing.locked === true) return
+        if (drawing.locked === true) return
         this.manager?.select([drawing.id])
         window.dispatchEvent(new CustomEvent('trade:drawing-settings-request', {
           detail: {
@@ -964,6 +996,8 @@ export class DrawingEngineHost {
     window.removeEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.removeEventListener('trade:drawing-action', this.onDrawingAction)
     window.removeEventListener('trade:drawing-settings-apply', this.onDrawingSettingsApply)
+    this.chart.chartElement().removeEventListener('pointerdown', this.onDrawingRightPointerDown, true)
+    this.chart.chartElement().removeEventListener('contextmenu', this.onDrawingContextMenu, true)
     window.removeEventListener('keydown', this.onUndoRedoKey)
 
     if (this.persistTimer !== null) {
