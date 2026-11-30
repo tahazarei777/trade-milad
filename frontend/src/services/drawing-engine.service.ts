@@ -534,12 +534,10 @@ export class DrawingEngineHost {
     }
 
     const values = detail.values
-    const isLong = drawing.kind === 'long-position'
-    const isShort = drawing.kind === 'short-position'
     const style: Drawing['style'] = {
       ...drawing.style,
       ...values.style,
-    };
+    }
 
     // Copy dynamic level definitions so the edit is included in this single update.
     if (Array.isArray(values.style.levels)) {
@@ -549,9 +547,11 @@ export class DrawingEngineHost {
       style.vLevels = values.style.vLevels.map(level => ({ ...level }))
     }
 
-    let points: Drawing["points"] = drawing.points
+    const text = values.text
+    const name = values.name.trim() || undefined
 
-    if (isLong || isShort) {
+    if (drawing.kind === 'long-position' || drawing.kind === 'short-position') {
+      const isLong = drawing.kind === 'long-position'
       const entryPrice = values.entryPrice
       const stopPrice = values.stopPrice
       const targetPrice = values.targetPrice
@@ -568,31 +568,45 @@ export class DrawingEngineHost {
       ].every(value => Number.isFinite(value) && value > 0)
         && values.riskPercent <= 100
 
-      if (!validPrices || !validDirection || !validRisk || points.length !== 1) {
+      if (!validPrices || !validDirection || !validRisk || drawing.points.length !== 2) {
         this.notify('تنظیمات موقعیت', 'قیمت ورود، حد سود، حد ضرر یا مقادیر ریسک معتبر نیستند.', 'warning')
         return
       }
 
-      // Long/short positions are one-point drawings; stop and target are stored as style offsets.
-      points = [{ ...drawing.points[0], price: entryPrice }] as Drawing["points"]
+      // Position drawings have two anchors: entry and close time. Keep both
+      // anchors and align their prices when the entry price changes.
+      const points: typeof drawing.points = [
+        { ...drawing.points[0], price: entryPrice },
+        { ...drawing.points[1], price: entryPrice },
+      ]
+
+      // Stop and target are price offsets from the entry anchor.
       style.stopLevel = Math.abs(entryPrice - stopPrice)
       style.profitLevel = Math.abs(targetPrice - entryPrice)
       style.accountSize = values.accountSize
       style.riskPercent = values.riskPercent
       style.leverage = values.leverage
       style.lotSize = values.lotSize
+
+      const updated: Drawing = {
+        ...drawing,
+        points,
+        style,
+        text,
+        name,
+      }
+      this.manager.update(updated)
+    } else {
+      // Preserve the original point tuple for every non-position drawing.
+      const updated: Drawing = {
+        ...drawing,
+        style,
+        text,
+        name,
+      }
+      this.manager.update(updated)
     }
 
-    // The discriminated Drawing union couples each kind to a fixed point tuple; this update preserves that tuple's length.
-    const updated = {
-      ...drawing,
-      points,
-      style,
-      text: values.text,
-      name: values.name.trim() || undefined,
-    } as Drawing
-
-    this.manager.update(updated)
     this.notify('تنظیمات ترسیم', 'تغییرات روی همین شکل اعمال و ذخیره شد.', 'success')
   }
 
