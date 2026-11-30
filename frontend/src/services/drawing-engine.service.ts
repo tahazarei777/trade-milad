@@ -300,32 +300,44 @@ export class DrawingEngineHost {
     this.manager.update({ ...drawing, style } as any)
   }
 
+  private findDrawingAtPointer(event: MouseEvent): any | null {
+    if (!this.manager) return null
+
+    // DrawingManager keeps hit-testing internal. Use its same hit pipeline
+    // so context menus target the topmost visible drawing, including filled
+    // shapes, rather than approximating with DOM coordinates.
+    const internals = this.manager as any
+    try {
+      const point = internals.panePoint(event)
+      return internals.hitTopmost(point, true, false)?.drawing ?? null
+    } catch (error) {
+      console.debug('[drawing] pointer hit-test failed', error)
+      return null
+    }
+  }
+
   private readonly onDrawingRightPointerDown = (event: PointerEvent): void => {
-    if (event.button !== 2 || !this.manager) return
-    // A right click on a drawing is reserved for its settings dialog. Right-drag
-    // on empty chart space remains available to the chart pan controller.
-    if (this.manager.hoveredId()) event.stopPropagation()
+    if (event.button !== 2) return
+    // A right click on a drawing is reserved for settings. Right-drag on
+    // empty chart space still reaches the chart pan controller.
+    if (this.findDrawingAtPointer(event)) event.stopPropagation()
   }
 
   private readonly onDrawingContextMenu = (event: MouseEvent): void => {
-    if (!this.manager) return
-    const drawingId = this.manager.hoveredId()
-    if (!drawingId) return
-
-    const drawing = this.manager.get(drawingId)
+    const drawing = this.findDrawingAtPointer(event)
     if (!drawing) return
 
     event.preventDefault()
     event.stopPropagation()
-    this.manager.select([drawingId])
+    this.manager?.select([drawing.id])
 
     window.dispatchEvent(new CustomEvent('trade:drawing-settings-request', {
       detail: {
         drawing: {
           id: drawing.id,
           kind: drawing.kind,
-          points: drawing.points.map(point => ({ ...point })),
-          style: { ...drawing.style },
+          points: (drawing.points ?? []).map((point: any) => ({ ...point })),
+          style: { ...(drawing.style ?? {}) },
           text: drawing.text ?? '',
           name: drawing.name ?? '',
         },
