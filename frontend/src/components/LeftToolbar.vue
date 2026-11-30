@@ -110,6 +110,13 @@
       </div>
     </div>
 
+    <DrawingObjectActions
+        v-if="focusedDrawing"
+        :drawing="focusedDrawing.drawing"
+        :position="focusedDrawing.position"
+        @action="handleDrawingObjectAction"
+    />
+
     <DrawingSettingsModal
         v-if="settingsDialog"
         :visible="true"
@@ -130,6 +137,7 @@
 import axios from 'axios'
 import UiIcon from './UiIcon.vue'
 import DrawingSettingsModal from './DrawingSettingsModal.vue'
+import DrawingObjectActions from './DrawingObjectActions.vue'
 import { buildDrawingSettingsForm, drawingKindFromToolId, saveDrawingToolSettings, type DrawingSettingsForm } from '../services/drawing-settings.service'
 
 import {computed, onBeforeUnmount, onMounted, ref, watch,} from 'vue'
@@ -416,6 +424,21 @@ interface SettingsDialogState {
 
 const settingsDialog = ref<SettingsDialogState | null>(null)
 
+interface FocusedDrawingState {
+  drawing: {
+    id: string
+    kind: string
+    locked?: boolean
+    points?: Array<{ time: number | string; price: number }>
+    style?: Record<string, any>
+    text?: string
+    name?: string
+  }
+  position: { x: number; y: number }
+}
+
+const focusedDrawing = ref<FocusedDrawingState | null>(null)
+
 function openToolSettings(toolId: string): void {
   const kind = drawingKindFromToolId(toolId)
   const canonicalToolId = toolId
@@ -486,26 +509,80 @@ function closeSettingsDialog(): void {
   settingsDialog.value = null
 }
 
-function handleDrawingSettingsPosition(event: Event): void {
+function handleDrawingObjectFocus(event: Event): void {
+  const detail = (event as CustomEvent<FocusedDrawingState>).detail
+  if (!detail?.drawing?.id || !detail.drawing.kind || !detail.position) {
+    focusedDrawing.value = null
+    return
+  }
+
+  focusedDrawing.value = {
+    drawing: { ...detail.drawing },
+    position: { ...detail.position },
+  }
+}
+
+function handleDrawingObjectPosition(event: Event): void {
   const detail = (event as CustomEvent<{
     drawingId?: string
     position?: { x: number; y: number }
   }>).detail
-  if (
-    settingsDialog.value?.mode !== 'drawing' ||
-    !detail?.drawingId ||
-    settingsDialog.value.drawingId !== detail.drawingId ||
-    !detail.position
-  ) return
+  if (!detail?.drawingId || !detail.position) return
 
-  settingsDialog.value = {
-    ...settingsDialog.value,
-    position: detail.position,
+  if (focusedDrawing.value?.drawing.id === detail.drawingId) {
+    focusedDrawing.value = {
+      ...focusedDrawing.value,
+      position: { ...detail.position },
+    }
+  }
+
+  if (
+    settingsDialog.value?.mode === 'drawing' &&
+    settingsDialog.value.drawingId === detail.drawingId
+  ) {
+    settingsDialog.value = {
+      ...settingsDialog.value,
+      position: detail.position,
+    }
   }
 }
 
-function handleDrawingSettingsClose(): void {
+function handleDrawingObjectBlur(): void {
+  focusedDrawing.value = null
   if (settingsDialog.value?.mode === 'drawing') settingsDialog.value = null
+}
+
+function handleDrawingObjectAction(action: 'delete' | 'hide' | 'toggle-lock' | 'settings'): void {
+  const focused = focusedDrawing.value
+  if (!focused) return
+
+  if (action === 'settings') {
+    focusedDrawing.value = null
+    window.dispatchEvent(new CustomEvent('trade:drawing-settings-request', {
+      detail: focused,
+    }))
+    return
+  }
+
+  window.dispatchEvent(new CustomEvent('trade:drawing-object-action', {
+    detail: {
+      drawingId: focused.drawing.id,
+      action,
+    },
+  }))
+
+  if (action === 'delete' || action === 'hide') {
+    focusedDrawing.value = null
+  }
+}
+
+function closeFocusedDrawingActions(): void {
+  const focused = focusedDrawing.value
+  focusedDrawing.value = null
+  if (!focused) return
+  window.dispatchEvent(new CustomEvent('trade:drawing-settings-dismiss', {
+    detail: { drawingId: focused.drawing.id },
+  }))
 }
 
 function saveSettings(values: DrawingSettingsForm): void {
@@ -772,19 +849,27 @@ function handleEscape(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     activeCategory.value = null
     if (settingsDialog.value) closeSettingsDialog()
+    else if (focusedDrawing.value) closeFocusedDrawingActions()
   }
 }
 
 function handleOutsidePointer(event: PointerEvent): void {
   const target = event.target
-
   if (!(target instanceof Element)) return
 
   if (
-      !target.closest('.category-popover') &&
-      !target.closest('.category-trigger')
+    !target.closest('.category-popover') &&
+    !target.closest('.category-trigger')
   ) {
     activeCategory.value = null
+  }
+
+  if (
+    focusedDrawing.value &&
+    !target.closest('.drawing-object-actions') &&
+    !target.closest('.tv-chart-container')
+  ) {
+    closeFocusedDrawingActions()
   }
 }
 
@@ -1132,8 +1217,9 @@ onMounted(async () => {
       handleDrawingControlsState,
   )
   window.addEventListener('trade:drawing-settings-request', handleDrawingSettingsRequest)
-  window.addEventListener('trade:drawing-settings-position', handleDrawingSettingsPosition)
-  window.addEventListener('trade:drawing-settings-close', handleDrawingSettingsClose)
+  window.addEventListener('trade:drawing-object-focus', handleDrawingObjectFocus)
+  window.addEventListener('trade:drawing-object-position', handleDrawingObjectPosition)
+  window.addEventListener('trade:drawing-object-blur', handleDrawingObjectBlur)
 
   window.addEventListener(
       'pointerdown',
@@ -1165,8 +1251,9 @@ onBeforeUnmount(() => {
       handleDrawingControlsState,
   )
   window.removeEventListener('trade:drawing-settings-request', handleDrawingSettingsRequest)
-  window.removeEventListener('trade:drawing-settings-position', handleDrawingSettingsPosition)
-  window.removeEventListener('trade:drawing-settings-close', handleDrawingSettingsClose)
+  window.removeEventListener('trade:drawing-object-focus', handleDrawingObjectFocus)
+  window.removeEventListener('trade:drawing-object-position', handleDrawingObjectPosition)
+  window.removeEventListener('trade:drawing-object-blur', handleDrawingObjectBlur)
 
   window.removeEventListener(
       'pointerdown',
