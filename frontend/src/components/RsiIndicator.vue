@@ -80,7 +80,7 @@ interface Settings {
   visibility: Record<VisibilityKey, boolean>
 }
 type Line = ISeriesApi<'Line'>
-type Instance = { rsi: Line; ma: Line; upperBand: Line; lowerBand: Line; background: ISeriesApi<'Baseline'>; bbFillUpper: ISeriesApi<'Baseline'>; bbFillLower: ISeriesApi<'Baseline'>; overboughtGradient: ISeriesApi<'Baseline'>; oversoldGradient: ISeriesApi<'Baseline'>; levels: Array<ReturnType<Line['createPriceLine']>>; markers: ReturnType<typeof createSeriesMarkers> }
+type Instance = { rsi: Line; ma: Line; upperBand: Line; lowerBand: Line; background: ISeriesApi<'Baseline'>; bbFillUpper: ISeriesApi<'Baseline'>; bbFillLower: ISeriesApi<'Baseline'>; overboughtGradient: ISeriesApi<'Baseline'>; oversoldGradient: ISeriesApi<'Baseline'>; levels: Array<ReturnType<Line['createPriceLine']>>; markers: ReturnType<typeof createSeriesMarkers>; divergenceLines: Line[]; pane: number }
 const props = defineProps<{ candles: Candle[]; revision: number; timeframe: string }>()
 const context = useChartContextStore()
 const key = 'trade-milad-rsi-indicators-v2'
@@ -145,9 +145,9 @@ function divergences(candles:Candle[],values:Point[]) {
   const markers:Array<Record<string,unknown>>=[],left=5,right=5,byTime=new Map(values.map((v,i)=>[v.time,{...v,index:i}]))
   const lows:Array<{i:number;p:number;r:number}>=[],highs:Array<{i:number;p:number;r:number}>=[]
   for(let i=left;i<candles.length-right;i++){const v=byTime.get(time(candles[i]));if(!v)continue;const sample=values.slice(v.index-left,v.index+right+1);if(sample.length!==11)continue
-    if(sample.every(x=>x.value>=v.value)&&sample.some(x=>x.value>v.value)){const p=lows[lows.length-1];if(p&&v.index-p.i>=5&&v.index-p.i<=60&&candles[i].low<p.p&&v.value>p.r)markers.push({time:v.time,position:'belowBar',color:'#089981',shape:'arrowUp',text:'Bull'});lows.push({i:v.index,p:candles[i].low,r:v.value})}
-    if(sample.every(x=>x.value<=v.value)&&sample.some(x=>x.value<v.value)){const p=highs[highs.length-1];if(p&&v.index-p.i>=5&&v.index-p.i<=60&&candles[i].high>p.p&&v.value<p.r)markers.push({time:v.time,position:'aboveBar',color:'#f23645',shape:'arrowDown',text:'Bear'});highs.push({i:v.index,p:candles[i].high,r:v.value})}}
-  return markers.sort((a,b)=>Number(a.time)-Number(b.time))
+    if(sample.every(x=>x.value>=v.value)&&sample.some(x=>x.value>v.value)){const p=lows[lows.length-1];if(p&&v.index-p.i>=5&&v.index-p.i<=60&&candles[i].low<p.p&&v.value>p.r){markers.push({time:v.time,position:'belowBar',color:'#089981',shape:'arrowUp',text:'Bull'});bullish.push([{time:values[p.i].time,value:p.r},{time:v.time,value:v.value}])}lows.push({i:v.index,p:candles[i].low,r:v.value})}
+    if(sample.every(x=>x.value<=v.value)&&sample.some(x=>x.value<v.value)){const p=highs[highs.length-1];if(p&&v.index-p.i>=5&&v.index-p.i<=60&&candles[i].high>p.p&&v.value<p.r){markers.push({time:v.time,position:'aboveBar',color:'#f23645',shape:'arrowDown',text:'Bear'});bearish.push([{time:values[p.i].time,value:p.r},{time:v.time,value:v.value}])}highs.push({i:v.index,p:candles[i].high,r:v.value})}}
+  return {markers:markers.sort((a,b)=>Number(a.time)-Number(b.time)),bullish,bearish}
 }
 function lineStyle(s:string){return s==='dashed'?LineStyle.Dashed:s==='dotted'?LineStyle.Dotted:LineStyle.Solid}
 function rgba(hex:string,opacity:number){const value=hex.replace('#','');const n=parseInt(value.length===3?value.split('').map(x=>x+x).join(''):value,16);return 'rgba('+(n>>16)+','+((n>>8)&255)+','+(n&255)+','+opacity+')'}
@@ -166,7 +166,7 @@ function create(item:Settings,chart:IChartApi):Instance {
   const markers=createSeriesMarkers(rsi,[])
   rsi.priceScale().applyOptions({autoScale:true,scaleMargins:{top:0.02,bottom:0.02}})
   chart.panes()[pane]?.setHeight(145)
-  return{rsi,ma,upperBand,lowerBand,background,bbFillUpper,bbFillLower,overboughtGradient,oversoldGradient,levels,markers}
+  return{rsi,ma,upperBand,lowerBand,background,bbFillUpper,bbFillLower,overboughtGradient,oversoldGradient,levels,markers,divergenceLines:[],pane}
 }
 function sync(item:Settings,chart:IChartApi){
   let inst=instances.get(item.id);if(!inst){inst=create(item,chart);instances.set(item.id,inst)}
@@ -193,9 +193,12 @@ function sync(item:Settings,chart:IChartApi){
   inst.oversoldGradient.applyOptions({bottomFillColor1:rgba(item.style.oversoldGradientColor,item.style.oversoldGradientOpacity/100),bottomFillColor2:rgba(item.style.oversoldGradientColor,item.style.oversoldGradientOpacity/100),visible:visible&&item.style.showOversoldGradient})
   const levelSettings=[{show:item.style.showUpper,color:item.style.upperColor,style:item.style.upperLine,value:item.style.upperValue,title:String(item.style.upperValue)},{show:item.style.showMiddle,color:item.style.middleColor,style:item.style.middleLine,value:item.style.middleValue,title:String(item.style.middleValue)},{show:item.style.showLower,color:item.style.lowerColor,style:item.style.lowerLine,value:item.style.lowerValue,title:String(item.style.lowerValue)}]
   inst.levels.forEach((line,i)=>line.applyOptions({price:levelSettings[i].value,color:levelSettings[i].color,lineStyle:lineStyle(levelSettings[i].style),axisLabelVisible:visible&&item.style.showScaleLabels&&levelSettings[i].show,lineVisible:visible&&levelSettings[i].show,title:levelSettings[i].title}))
-  inst.markers.setMarkers((visible&&item.inputs.divergence?divergences(data,rsi):[]) as Parameters<typeof inst.markers.setMarkers>[0])
+  const divergenceResult=visible&&item.inputs.divergence?divergences(data,rsi):{markers:[],bullish:[],bearish:[]}
+  inst.markers.setMarkers(divergenceResult.markers as Parameters<typeof inst.markers.setMarkers>[0])
+  inst.divergenceLines.forEach(line=>{try{chart.removeSeries(line)}catch{}});inst.divergenceLines=[]
+  for(const segment of [...divergenceResult.bullish,...divergenceResult.bearish]){const bullish=segment[1].value>segment[0].value;const line=chart.addSeries(LineSeries,{color:bullish?'#089981':'#f23645',lineWidth:2,lineStyle:LineStyle.Solid,priceLineVisible:false,lastValueVisible:false,pointMarkersVisible:false,title:''},inst.pane);line.setData(segment);inst.divergenceLines.push(line)}
 }
-function remove(id:string){const chart=context.chart as IChartApi|null,inst=instances.get(id);if(!chart||!inst)return;[inst.rsi,inst.ma,inst.upperBand,inst.lowerBand,inst.background,inst.bbFillUpper,inst.bbFillLower,inst.overboughtGradient,inst.oversoldGradient].forEach(s=>{try{chart.removeSeries(s)}catch{}});instances.delete(id)}
+function remove(id:string){const chart=context.chart as IChartApi|null,inst=instances.get(id);if(!chart||!inst)return;[...inst.divergenceLines,inst.rsi,inst.ma,inst.upperBand,inst.lowerBand,inst.background,inst.bbFillUpper,inst.bbFillLower,inst.overboughtGradient,inst.oversoldGradient].forEach(s=>{try{chart.removeSeries(s)}catch{}});instances.delete(id)}
 function syncAll(){const chart=context.chart as IChartApi|null;if(!chart)return;settings.forEach(item=>{if(item.enabled||instances.has(item.id))sync(item,chart)});[...instances.keys()].forEach(id=>{if(!settings.some(x=>x.id===id))remove(id)})}
 function addIndicator(){const item=defaults(crypto.randomUUID());settings.push(item);editingSnapshot.value=JSON.stringify(item);editingId.value=item.id;activeTab.value='inputs'}
 function openSettings(id:string){const item=settings.find(x=>x.id===id);if(!item)return;editingSnapshot.value=JSON.stringify(item);editingId.value=id;activeTab.value='inputs'}
