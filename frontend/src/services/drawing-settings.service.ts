@@ -323,6 +323,11 @@ export async function syncDrawingToolSettingsFromServer(): Promise<void> {
   });
   writeRecord(DRAWING_STORAGE_KEY, drawingSettings);
   writeRecord(POSITION_STORAGE_KEY, positionSettings);
+
+  // Migrate any legacy tool documents that do not yet exist in the shared store.
+  for (const key of localKeys) {
+    await saveChartSettings(`drawing-tools:${key}`, buildToolSettingsPayload(key));
+  }
 }
 
 /**
