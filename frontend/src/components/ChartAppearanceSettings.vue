@@ -1,6 +1,6 @@
 <template>
   <div class="chart-settings" dir="rtl">
-    <button class="settings-trigger" type="button" title="تنظیمات چارت" @click="open = true">⚙ تنظیمات چارت</button>
+    <button class="settings-trigger" type="button" title="تنظیمات چارت" @click="openDialog">⚙ تنظیمات چارت</button>
     <div v-if="open" class="backdrop" @pointerdown.self="cancel">
       <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="chart-settings-title">
         <header>
