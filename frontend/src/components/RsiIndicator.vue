@@ -142,7 +142,7 @@ function average(values:Point[],candles:Candle[],type:MaType,length:number):Poin
 }
 function bands(values:Point[],length:number,mult:number){const upper:Point[]=[],lower:Point[]=[];for(let i=length-1;i<values.length;i++){const w=values.slice(i-length+1,i+1),mean=w.reduce((a,x)=>a+x.value,0)/length,sd=Math.sqrt(w.reduce((a,x)=>a+(x.value-mean)**2,0)/length)*mult;upper.push({time:values[i].time,value:mean+sd});lower.push({time:values[i].time,value:mean-sd})}return{upper,lower}}
 function divergences(candles:Candle[],values:Point[]) {
-  const markers:Array<Record<string,unknown>>=[],left=5,right=5,byTime=new Map(values.map((v,i)=>[v.time,{...v,index:i}]))
+  const markers:Array<Record<string,unknown>>=[],bullish:Point[][]=[],bearish:Point[][]=[],left=5,right=5,byTime=new Map(values.map((v,i)=>[v.time,{...v,index:i}]))
   const lows:Array<{i:number;p:number;r:number}>=[],highs:Array<{i:number;p:number;r:number}>=[]
   for(let i=left;i<candles.length-right;i++){const v=byTime.get(time(candles[i]));if(!v)continue;const sample=values.slice(v.index-left,v.index+right+1);if(sample.length!==11)continue
     if(sample.every(x=>x.value>=v.value)&&sample.some(x=>x.value>v.value)){const p=lows[lows.length-1];if(p&&v.index-p.i>=5&&v.index-p.i<=60&&candles[i].low<p.p&&v.value>p.r){markers.push({time:v.time,position:'belowBar',color:'#089981',shape:'arrowUp',text:'Bull'});bullish.push([{time:values[p.i].time,value:p.r},{time:v.time,value:v.value}])}lows.push({i:v.index,p:candles[i].low,r:v.value})}
