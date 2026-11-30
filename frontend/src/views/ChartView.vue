@@ -7,9 +7,9 @@
           <h1>{{ assetInfo(base).name }} / {{ assetInfo(quote).name }}</h1>
         </button>
         <i>·</i><b>{{ interval }}</b><i>·</i><b class="exchange">{{ exchange }}</b>
+        <ChartAppearanceSettings v-model="appearanceSettings" />
         <div class="unit" :title="'واحد قیمت: ' + quote">{{ quote }}</div>
       </div>
-      <ChartAppearanceSettings v-model="appearanceSettings" />
       <div class="legend numbers" :class="candle && (candle.close >= candle.open ? 'positive' : 'negative')">
         <span v-for="field in priceFields" :key="field.key" :title="field.title">
           <small>{{ field.label }}</small>{{ formatPrice(candle?.[field.key]) }}
