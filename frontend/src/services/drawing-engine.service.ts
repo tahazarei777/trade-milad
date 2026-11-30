@@ -7,7 +7,7 @@
 } from 'lightweight-charts-drawing'
 
 import type { IChartApi, ISeriesApi } from 'lightweight-charts'
-import { getDrawingToolStyleDefaults, getPositionToolSettings, type DrawingSettingsForm } from './drawing-settings.service'
+import { getDrawingToolContentDefaults, getDrawingToolStyleDefaults, getPositionToolSettings, type DrawingSettingsForm } from './drawing-settings.service'
 
 type MarketIdentity = {
   exchange: string
@@ -250,6 +250,9 @@ export class DrawingEngineHost {
     this.unsubscribers.push(
       this.manager.on('add', drawing => this.applyPositionToolDefaults(drawing as any)),
     )
+    this.unsubscribers.push(
+      this.manager.on('add', drawing => this.applyDrawingContentDefaults(drawing as any)),
+    )
 
     this.unsubscribers.push(
       this.manager.on('tool', kind => {
@@ -271,6 +274,24 @@ export class DrawingEngineHost {
     )
   }
 
+
+  private applyDrawingContentDefaults(drawing: any): void {
+    if (!this.manager || this.hydrateInProgress || this.suppressHistory || !drawing) return
+    const defaults = getDrawingToolContentDefaults(drawing.kind)
+    const updated: any = { ...drawing }
+    let changed = false
+
+    if (typeof defaults.text === 'string' && !String(drawing.text ?? '').trim()) {
+      updated.text = defaults.text
+      changed = true
+    }
+    if (typeof defaults.name === 'string' && !String(drawing.name ?? '').trim()) {
+      updated.name = defaults.name
+      changed = true
+    }
+
+    if (changed) this.manager.update(updated)
+  }
 
   private applyPositionToolDefaults(drawing: any): void {
     if (!this.manager || this.hydrateInProgress || this.suppressHistory || !drawing) return
