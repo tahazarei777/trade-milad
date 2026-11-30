@@ -107,7 +107,6 @@ function priceScaleMode(mode: ChartAppearanceSettings['priceScaleMode']): PriceS
 
 function crosshairMode(mode: ChartAppearanceSettings['crosshairMode']): CrosshairMode {
   if (mode === 'magnet') return CrosshairMode.Magnet
-  if (mode === 'hidden') return CrosshairMode.Hidden
   return CrosshairMode.Normal
 }
 const CLOSE_COLOR = '#787B86'
@@ -462,8 +461,8 @@ function initializeChart(): void {
 
     crosshair: {
       mode: crosshairMode(props.appearance.crosshairMode),
-      vertLine: { color: props.appearance.crosshairColor, labelBackgroundColor: '#35415a' },
-      horzLine: { color: props.appearance.crosshairColor, labelBackgroundColor: '#35415a' },
+      vertLine: { color: props.appearance.crosshairColor, labelBackgroundColor: '#35415a', visible: props.appearance.crosshairMode !== 'hidden' },
+      horzLine: { color: props.appearance.crosshairColor, labelBackgroundColor: '#35415a', visible: props.appearance.crosshairMode !== 'hidden' },
     },
 
     rightPriceScale: {
@@ -593,7 +592,7 @@ watch(() => props.appearance, appearance => {
   chart?.applyOptions({
     layout: { background: { type: ColorType.Solid, color: appearance.backgroundColor }, textColor: appearance.textColor },
     grid: { vertLines: { color: appearance.gridColor, visible: appearance.gridVisible }, horzLines: { color: appearance.gridColor, visible: appearance.gridVisible } },
-    crosshair: { mode: crosshairMode(appearance.crosshairMode), vertLine: { color: appearance.crosshairColor }, horzLine: { color: appearance.crosshairColor } },
+    crosshair: { mode: crosshairMode(appearance.crosshairMode), vertLine: { color: appearance.crosshairColor, visible: appearance.crosshairMode !== 'hidden' }, horzLine: { color: appearance.crosshairColor, visible: appearance.crosshairMode !== 'hidden' } },
     timeScale: { rightOffset: appearance.rightOffset, barSpacing: appearance.barSpacing, timeVisible: appearance.timeVisible, secondsVisible: appearance.secondsVisible },
   })
   chart?.priceScale('right').applyOptions({ mode: priceScaleMode(appearance.priceScaleMode) })
