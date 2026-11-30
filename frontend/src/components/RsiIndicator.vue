@@ -65,7 +65,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, watch } from 'vue'
 import { BaselineSeries, LineSeries, LineStyle, createSeriesMarkers } from 'lightweight-charts'
-import type { IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts'
+import type { IChartApi, ISeriesApi, Time, UTCTimestamp } from 'lightweight-charts'
 import type { Candle } from '../types'
 import { useChartContextStore } from '../stores/chart_context_store'
 
@@ -80,7 +80,7 @@ interface Settings {
   visibility: Record<VisibilityKey, boolean>
 }
 type Line = ISeriesApi<'Line'>
-type Instance = { rsi: Line; ma: Line; upperBand: Line; lowerBand: Line; background: ISeriesApi<'Baseline'>; bbFillUpper: ISeriesApi<'Baseline'>; bbFillLower: ISeriesApi<'Baseline'>; overboughtGradient: ISeriesApi<'Baseline'>; oversoldGradient: ISeriesApi<'Baseline'>; levels: Array<ReturnType<Line['createPriceLine']>>; markers: ReturnType<typeof createSeriesMarkers<UTCTimestamp>>; divergenceLines: Line[]; pane: number }
+type Instance = { rsi: Line; ma: Line; upperBand: Line; lowerBand: Line; background: ISeriesApi<'Baseline'>; bbFillUpper: ISeriesApi<'Baseline'>; bbFillLower: ISeriesApi<'Baseline'>; overboughtGradient: ISeriesApi<'Baseline'>; oversoldGradient: ISeriesApi<'Baseline'>; levels: Array<ReturnType<Line['createPriceLine']>>; markers: ReturnType<typeof createSeriesMarkers<Time>>; divergenceLines: Line[]; pane: number }
 const props = defineProps<{ candles: Candle[]; revision: number; timeframe: string }>()
 const context = useChartContextStore()
 const key = 'trade-milad-rsi-indicators-v2'
@@ -163,7 +163,7 @@ function create(item:Settings,chart:IChartApi):Instance {
   const upperBand=chart.addSeries(LineSeries,{color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,priceLineVisible:false,lastValueVisible:false,title:'Upper Bollinger Band'},pane)
   const lowerBand=chart.addSeries(LineSeries,{color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,priceLineVisible:false,lastValueVisible:false,title:'Lower Bollinger Band'},pane)
   const levels=[rsi.createPriceLine({price:item.style.upperValue,color:item.style.upperColor,lineWidth:1,lineStyle:lineStyle(item.style.upperLine),axisLabelVisible:true,title:String(item.style.upperValue)}),rsi.createPriceLine({price:item.style.middleValue,color:item.style.middleColor,lineWidth:1,lineStyle:lineStyle(item.style.middleLine),axisLabelVisible:false,title:String(item.style.middleValue)}),rsi.createPriceLine({price:item.style.lowerValue,color:item.style.lowerColor,lineWidth:1,lineStyle:lineStyle(item.style.lowerLine),axisLabelVisible:true,title:String(item.style.lowerValue)})]
-  const markers=createSeriesMarkers<UTCTimestamp>(rsi,[])
+  const markers=createSeriesMarkers<Time>(rsi,[])
   rsi.priceScale().applyOptions({autoScale:true,scaleMargins:{top:0.02,bottom:0.02}})
   chart.panes()[pane]?.setHeight(145)
   return{rsi,ma,upperBand,lowerBand,background,bbFillUpper,bbFillLower,overboughtGradient,oversoldGradient,levels,markers,divergenceLines:[],pane}
