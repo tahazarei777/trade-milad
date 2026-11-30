@@ -166,7 +166,7 @@ function clearWatchlist() {
 </script>
 
 <style scoped>
-.right-sidebar { flex: 0 0 clamp(265px, 23vw, 340px); width: clamp(265px, 23vw, 340px); display: flex; flex-direction: column; min-height: 0; border-left: 3px solid #0b0e15; background: var(--tv-bg-secondary); }
+.right-sidebar { flex: 0 0 clamp(265px, 23vw, 340px); width: clamp(265px, 23vw, 340px); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--tv-border-color); background: var(--tv-bg-secondary); }
 .side-head, .side-title, .side-actions, .section-tabs, .pages { display: flex; align-items: center; }
 .side-head { flex: none; padding: 0 12px; height: 48px; justify-content: space-between; border-bottom: 1px solid var(--tv-hairline); }
 .side-title { gap: 7px; }
