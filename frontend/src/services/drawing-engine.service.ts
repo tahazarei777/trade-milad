@@ -568,15 +568,13 @@ export class DrawingEngineHost {
       ].every(value => Number.isFinite(value) && value > 0)
         && values.riskPercent <= 100
 
-      if (!validPrices || !validDirection || !validRisk || points.length < 2) {
+      if (!validPrices || !validDirection || !validRisk || points.length !== 1) {
         this.notify('تنظیمات موقعیت', 'قیمت ورود، حد سود، حد ضرر یا مقادیر ریسک معتبر نیستند.', 'warning')
         return
       }
 
-      // The position point count is unchanged; the assertion preserves the library's tuple union.
-      points = drawing.points.map((point, index) => (
-        index < 2 ? { ...point, price: entryPrice } : { ...point }
-      )) as Drawing["points"]
+      // Long/short positions are one-point drawings; stop and target are stored as style offsets.
+      points = [{ ...drawing.points[0], price: entryPrice }]
       style.stopLevel = Math.abs(entryPrice - stopPrice)
       style.profitLevel = Math.abs(targetPrice - entryPrice)
       style.accountSize = values.accountSize
