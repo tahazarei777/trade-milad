@@ -1,4 +1,5 @@
 import { factoryStyleFor, type DrawingKind, type DrawingStyle } from 'lightweight-charts-drawing'
+import { saveChartSettings, syncChartSettings } from './chart-settings.service'
 
 export type PositionToolId = "long_position" | "short_position";
 
@@ -296,11 +297,32 @@ export async function syncDrawingToolSettingsFromServer(): Promise<void> {
   for (const key of localKeys) {
     if (remoteKeys.has(key) && pending[key] !== true) continue;
 
-    await putToolSettings(key, buildToolSettingsPayload(key));
+    const document = buildToolSettingsPayload(key);
+    await putToolSettings(key, document);
+    await saveChartSettings(`drawing-tools:${key}`, document);
     delete pending[key];
   }
 
   writeRecord(PENDING_SETTINGS_SYNC_KEY, pending);
+
+  // Read the unified settings store as the canonical persistence layer.
+  // Keep the legacy endpoint/cache synchronized during the migration.
+  await syncChartSettings((settingKey, document) => {
+    if (!settingKey.startsWith("drawing-tools:")) return;
+    const key = canonicalDrawingToolId(settingKey.slice("drawing-tools:".length));
+    const remote = document.settings as Record<string, any>;
+    if (!remote || typeof remote !== "object" || Array.isArray(remote)) return;
+    drawingSettings[key] = {
+      style: remote.style && typeof remote.style === "object" ? { ...remote.style } : {},
+      ...(typeof remote.text === "string" ? { text: remote.text } : {}),
+      ...(typeof remote.name === "string" ? { name: remote.name } : {}),
+    };
+    if (isPositionTool(key) && remote.position && typeof remote.position === "object") {
+      positionSettings[key] = { ...DEFAULT_POSITION_TOOL_SETTINGS, ...remote.position };
+    }
+  });
+  writeRecord(DRAWING_STORAGE_KEY, drawingSettings);
+  writeRecord(POSITION_STORAGE_KEY, positionSettings);
 }
 
 /**
