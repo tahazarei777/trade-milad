@@ -210,6 +210,7 @@ export class DrawingEngineHost {
     window.addEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.addEventListener('trade:drawing-action', this.onDrawingAction)
     window.addEventListener('trade:drawing-settings-apply', this.onDrawingSettingsApply)
+    window.addEventListener('trade:drawing-settings-dismiss', this.onDrawingSettingsDismiss)
     const updateSelectionPosition = () => this.scheduleSelectedDrawingSettingsPosition()
     this.chart.timeScale().subscribeVisibleTimeRangeChange(updateSelectionPosition)
     this.unsubscribers.push(() => this.chart.timeScale().unsubscribeVisibleTimeRangeChange(updateSelectionPosition))
@@ -405,6 +406,14 @@ export class DrawingEngineHost {
         },
       }))
     })
+  }
+
+  private readonly onDrawingSettingsDismiss = (event: Event): void => {
+    if (!this.manager) return
+    const drawingId = (event as CustomEvent<{ drawingId?: string }>).detail?.drawingId
+    if (!drawingId || !this.manager.selection().includes(drawingId)) return
+    // Clear selection so clicking the same drawing again opens its panel.
+    this.manager.select([])
   }
 
   private readonly onDrawingSettingsApply = (event: Event): void => {
@@ -1045,19 +1054,9 @@ export class DrawingEngineHost {
       settings.style.cssText = 'border:1px solid #454d5b;border-radius:4px;background:#202635;color:#d1d4dc;padding:4px 6px;cursor:pointer'
       settings.addEventListener('click', () => {
         if (drawing.locked === true) return
+        // The manager's selection event opens the same floating settings UI
+        // used when the user selects the drawing directly on the chart.
         this.manager?.select([drawing.id])
-        window.dispatchEvent(new CustomEvent('trade:drawing-settings-request', {
-          detail: {
-            drawing: {
-              id: drawing.id,
-              kind: drawing.kind,
-              points: (drawing.points ?? []).map((point: any) => ({ ...point })),
-              style: { ...(drawing.style ?? {}) },
-              text: drawing.text ?? '',
-              name: drawing.name ?? '',
-            },
-          },
-        }))
       })
 
       row.append(select, settings, visibility, remove)
@@ -1072,6 +1071,7 @@ export class DrawingEngineHost {
     window.removeEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.removeEventListener('trade:drawing-action', this.onDrawingAction)
     window.removeEventListener('trade:drawing-settings-apply', this.onDrawingSettingsApply)
+    window.removeEventListener('trade:drawing-settings-dismiss', this.onDrawingSettingsDismiss)
     window.removeEventListener('keydown', this.onUndoRedoKey)
 
     if (this.persistTimer !== null) {
