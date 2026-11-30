@@ -220,12 +220,9 @@ const tabs = computed(() => buildDrawingSettingsTabs(
   props.mode,
   form,
 ));
-const dialogTitle = computed(() => {
-  const name = props.kind.replace(/-/g, " ");
-  return props.mode === "tool"
-    ? `تنظیمات پیش‌فرض ابزار ${name}`
-    : `تنظیمات شکل ${name}`;
-});
+const dialogTitle = computed(() => props.mode === "tool"
+  ? "تنظیمات پیش‌فرض ابزار"
+  : "تنظیمات شکل انتخاب‌شده");
 
 function isContainer(value: unknown): value is MutableContainer {
   return Array.isArray(value) || (value !== null && typeof value === "object");
