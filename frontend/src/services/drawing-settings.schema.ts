@@ -25,7 +25,7 @@ export interface DrawingSettingsField {
   type: DrawingSettingsFieldType;
   min?: number;
   max?: number;
-  step?: number;
+  step?: number | "any";
   options?: DrawingSettingsOption[];
 }
 
