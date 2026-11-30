@@ -93,11 +93,39 @@ const visibilityOptions: Array<{key:VisibilityKey;label:string}> = [{key:'second
 const levels = [{key:'showUpper',color:'upperColor',line:'upperLine',value:'upperValue',label:'Upper Band'},{key:'showMiddle',color:'middleColor',line:'middleLine',value:'middleValue',label:'Middle Band'},{key:'showLower',color:'lowerColor',line:'lowerLine',value:'lowerValue',label:'Lower Band'}] as const
 function defaults(id: string): Settings {
   return { id, enabled:true, inputs:{timeframe:'chart',gaps:true,waitForClose:false,length:14,source:'close',divergence:false,maType:'sma',maLength:14,bbStdDev:2},
-    style:{showRsi:true,rsiColor:'#7e57c2',rsiWidth:2,rsiLineStyle:'solid',rsiOpacity:100,showMa:true,maColor:'#f5a623',maWidth:2,maLineStyle:'solid',maOpacity:100,showUpper:true,upperValue:70,upperColor:'#787b86',upperLine:'solid',showMiddle:true,middleValue:50,middleColor:'#787b86',middleLine:'dotted',showLower:true,lowerValue:30,lowerColor:'#787b86',lowerLine:'solid',showBackground:true,backgroundColor:'#7e57c2',backgroundOpacity:8,showOverboughtGradient:false,overboughtGradientColor:'#f23645',overboughtGradientOpacity:8,showOversoldGradient:false,oversoldGradientColor:'#089981',oversoldGradientOpacity:8,showScaleLabels:true,showStatusLine:true,precision:2,showBollinger:true,showUpperBollinger:true,showLowerBollinger:true,bbColor:'#26a69a',bbWidth:1,bbLineStyle:'solid',bbLineOpacity:100,showBbFill:true,bbOpacity:8},
+    style:{showRsi:true,rsiColor:'#7e57c2',rsiWidth:2,rsiLineStyle:'solid',rsiOpacity:100,showMa:false,maColor:'#f5a623',maWidth:2,maLineStyle:'solid',maOpacity:100,showUpper:true,upperValue:70,upperColor:'#787b86',upperLine:'solid',showMiddle:true,middleValue:50,middleColor:'#787b86',middleLine:'dotted',showLower:true,lowerValue:30,lowerColor:'#787b86',lowerLine:'solid',showBackground:true,backgroundColor:'#7e57c2',backgroundOpacity:8,showOverboughtGradient:false,overboughtGradientColor:'#f23645',overboughtGradientOpacity:8,showOversoldGradient:false,oversoldGradientColor:'#089981',oversoldGradientOpacity:8,showScaleLabels:true,showStatusLine:true,precision:2,showBollinger:false,showUpperBollinger:true,showLowerBollinger:true,bbColor:'#26a69a',bbWidth:1,bbLineStyle:'solid',bbLineOpacity:100,showBbFill:false,bbOpacity:8},
     visibility:{seconds:true,minutes:true,hours:true,days:true,weeks:true,months:true,ranges:true} }
 }
 function load(): Settings[] {
-  try { const data = JSON.parse(localStorage.getItem(key) || '[]') as Settings[]; return Array.isArray(data) ? data.map(x => { const d=defaults(x.id || crypto.randomUUID()); return {...d,...x,inputs:{...d.inputs,...x.inputs},style:{...d.style,...x.style},visibility:{...d.visibility,...x.visibility}} }) : [] } catch { return [] }
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || '[]') as Settings[]
+    if (Array.isArray(saved) && saved.length) {
+      return saved.map(item => {
+        const base = defaults(item.id || crypto.randomUUID())
+        return {
+          ...base,
+          ...item,
+          inputs: { ...base.inputs, ...item.inputs },
+          style: { ...base.style, ...item.style },
+          visibility: { ...base.visibility, ...item.visibility },
+        }
+      })
+    }
+
+    // Migrate the former compact toolbar's RSI settings without losing user choices.
+    const legacy = JSON.parse(localStorage.getItem('trade-milad-indicator-settings') || 'null') as {
+      rsi?: { enabled?: boolean; period?: number; overbought?: number; oversold?: number }
+    } | null
+    if (!legacy?.rsi?.enabled) return []
+
+    const item = defaults(crypto.randomUUID())
+    item.inputs.length = Math.max(2, Math.min(5000, Number(legacy.rsi.period) || 14))
+    item.style.upperValue = Math.max(50, Math.min(100, Number(legacy.rsi.overbought) || 70))
+    item.style.lowerValue = Math.max(0, Math.min(50, Number(legacy.rsi.oversold) || 30))
+    return [item]
+  } catch {
+    return []
+  }
 }
 const settings = reactive<Settings[]>(load())
 const instances = new Map<string, Instance>()

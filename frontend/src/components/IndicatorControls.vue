@@ -1,420 +1,273 @@
 <template>
-  <div class="indicator-controls" dir="rtl">
-    <details class="indicator-menu">
-      <summary title="تنظیمات اندیکاتور RSI">RSI</summary>
-      <div class="settings rsi-settings">
-        <label class="main-toggle">
-          <input v-model="settings.rsi.enabled" type="checkbox">
-          <strong>فعال‌سازی RSI</strong>
-        </label>
-        <div class="fields">
-          <label>دوره
-            <input v-model.number="settings.rsi.period" type="number" min="2" max="200">
-          </label>
-          <label>اشباع خرید
-            <input v-model.number="settings.rsi.overbought" type="number" min="50" max="100">
-          </label>
-          <label>اشباع فروش
-            <input v-model.number="settings.rsi.oversold" type="number" min="0" max="50">
-          </label>
-        </div>
-      </div>
-    </details>
+  <div ref="root" class="indicator-manager" dir="rtl">
+    <details ref="menu" class="indicator-menu">
+      <summary
+        title="مدیریت اندیکاتورها"
+        aria-label="مدیریت اندیکاتورها"
+      >
+        <span class="indicator-glyph" aria-hidden="true">ƒx</span>
+        <span class="indicator-label">اندیکاتورها</span>
+        <UiIcon name="down" :size="12" />
+      </summary>
 
-    <details class="indicator-menu">
-      <summary title="تنظیمات میانگین متحرک ساده">SMA</summary>
-      <div class="settings sma-settings">
-        <section v-for="(sma, index) in settings.sma" :key="index">
-          <label class="main-toggle">
-            <input v-model="sma.enabled" type="checkbox">
-            <strong>SMA {{ index + 1 }}</strong>
-          </label>
-          <div class="fields">
-            <label>دوره
-              <input v-model.number="sma.period" type="number" min="2" max="500">
-            </label>
-            <label>رنگ
-              <input v-model="sma.color" type="color">
-            </label>
+      <div class="indicator-popover" role="dialog" aria-label="اندیکاتورهای فعال">
+        <header class="popover-heading" dir="rtl">
+          <div>
+            <strong>اندیکاتورها</strong>
+            <small>افزودن و مدیریت مطالعات نمودار</small>
           </div>
+          <button type="button" class="close-menu" aria-label="بستن" @click="closeMenu">
+            <UiIcon name="close" :size="15" />
+          </button>
+        </header>
+
+        <section class="indicator-group" dir="rtl">
+          <div class="group-heading">
+            <strong>شاخص قدرت نسبی</strong>
+            <small>RSI · MOMENTUM</small>
+          </div>
+          <RsiIndicator :candles="candles" :revision="revision" :timeframe="timeframe" />
         </section>
-        <button type="button" class="reset" @click="resetSettings">بازنشانی تنظیمات</button>
+
+        <section class="indicator-group" dir="rtl">
+          <div class="group-heading">
+            <strong>میانگین متحرک</strong>
+            <small>TRIPLE SMA · TREND</small>
+          </div>
+          <TripleSmaIndicator :candles="candles" :revision="revision" :timeframe="timeframe" />
+        </section>
+
+        <footer dir="rtl">
+          تنظیمات هر اندیکاتور با انتخاب چرخ‌دنده در کنار نام آن باز می‌شود.
+        </footer>
       </div>
     </details>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, reactive, watch } from 'vue'
-import {
-  LineSeries,
-  LineStyle,
-} from 'lightweight-charts'
-import type {
-  IChartApi,
-  ISeriesApi,
-  LineData,
-  UTCTimestamp,
-} from 'lightweight-charts'
-
-import { useChartContextStore } from '../stores/chart_context_store'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import RsiIndicator from './RsiIndicator.vue'
+import TripleSmaIndicator from './TripleSmaIndicator.vue'
+import UiIcon from './UiIcon.vue'
 import type { Candle } from '../types'
 
-const props = defineProps<{
+defineProps<{
   candles: Candle[]
   revision: number
+  timeframe: string
 }>()
 
-const chartContext = useChartContextStore()
+const root = ref<HTMLElement | null>(null)
+const menu = ref<HTMLDetailsElement | null>(null)
 
-type SmaSetting = {
-  enabled: boolean
-  period: number
-  color: string
+function closeMenu(): void {
+  if (menu.value) menu.value.open = false
 }
 
-type IndicatorSettings = {
-  rsi: {
-    enabled: boolean
-    period: number
-    overbought: number
-    oversold: number
-  }
-  sma: SmaSetting[]
-}
-
-const STORAGE_KEY = 'trade-milad-indicator-settings'
-
-const defaults: IndicatorSettings = {
-  rsi: {
-    enabled: false,
-    period: 14,
-    overbought: 70,
-    oversold: 30,
-  },
-  sma: [
-    { enabled: false, period: 20, color: '#f5c542' },
-    { enabled: false, period: 50, color: '#42a5f5' },
-    { enabled: false, period: 200, color: '#e879f9' },
-  ],
-}
-
-function loadSettings(): IndicatorSettings {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (!saved) return structuredClone(defaults)
-
-    const parsed = JSON.parse(saved) as Partial<IndicatorSettings>
-
-    return {
-      rsi: { ...defaults.rsi, ...parsed.rsi },
-      sma: defaults.sma.map((item, index) => ({
-        ...item,
-        ...(parsed.sma?.[index] ?? {}),
-      })),
-    }
-  } catch {
-    return structuredClone(defaults)
+function closeOutside(event: PointerEvent): void {
+  if (event.target instanceof Node && !root.value?.contains(event.target)) {
+    closeMenu()
   }
 }
 
-const settings = reactive<IndicatorSettings>(loadSettings())
-
-let activeChart: IChartApi | null = null
-
-const smaSeries: Array<ISeriesApi<'Line'> | null> = [null, null, null]
-let rsiSeries: ISeriesApi<'Line'> | null = null
-let overboughtLine: ReturnType<ISeriesApi<'Line'>['createPriceLine']> | null = null
-let oversoldLine: ReturnType<ISeriesApi<'Line'>['createPriceLine']> | null = null
-
-function candleTime(candle: Candle): UTCTimestamp {
-  const value = candle.time > 10_000_000_000
-    ? candle.time / 1000
-    : candle.time
-
-  return Math.floor(value) as UTCTimestamp
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') closeMenu()
 }
 
-function calculateSMA(
-  candles: Candle[],
-  period: number,
-): LineData<UTCTimestamp>[] {
-  if (period < 2 || candles.length < period) return []
-
-  const result: LineData<UTCTimestamp>[] = []
-  let sum = 0
-
-  for (let i = 0; i < candles.length; i++) {
-    sum += candles[i].close
-
-    if (i >= period) {
-      sum -= candles[i - period].close
-    }
-
-    if (i >= period - 1) {
-      result.push({
-        time: candleTime(candles[i]),
-        value: sum / period,
-      })
-    }
-  }
-
-  return result
-}
-
-function calculateRSI(
-  candles: Candle[],
-  period: number,
-): LineData<UTCTimestamp>[] {
-  if (period < 2 || candles.length <= period) return []
-
-  let averageGain = 0
-  let averageLoss = 0
-
-  for (let i = 1; i <= period; i++) {
-    const change = candles[i].close - candles[i - 1].close
-
-    averageGain += Math.max(change, 0)
-    averageLoss += Math.max(-change, 0)
-  }
-
-  averageGain /= period
-  averageLoss /= period
-
-  const result: LineData<UTCTimestamp>[] = []
-
-  const getRsi = () => {
-    if (averageGain === 0 && averageLoss === 0) return 50
-    if (averageLoss === 0) return 100
-
-    const relativeStrength = averageGain / averageLoss
-    return 100 - (100 / (1 + relativeStrength))
-  }
-
-  result.push({
-    time: candleTime(candles[period]),
-    value: getRsi(),
-  })
-
-  for (let i = period + 1; i < candles.length; i++) {
-    const change = candles[i].close - candles[i - 1].close
-    const gain = Math.max(change, 0)
-    const loss = Math.max(-change, 0)
-
-    averageGain = ((averageGain * (period - 1)) + gain) / period
-    averageLoss = ((averageLoss * (period - 1)) + loss) / period
-
-    result.push({
-      time: candleTime(candles[i]),
-      value: getRsi(),
-    })
-  }
-
-  return result
-}
-
-function removeSeries(series: ISeriesApi<'Line'> | null) {
-  if (!activeChart || !series) return
-
-  try {
-    activeChart.removeSeries(series)
-  } catch {
-    // The chart may already have been disposed.
-  }
-}
-
-function createSmaSeries(index: number) {
-  if (!activeChart || smaSeries[index]) return
-
-  const config = settings.sma[index]
-
-  smaSeries[index] = activeChart.addSeries(LineSeries, {
-    color: config.color,
-    lineWidth: 2,
-    priceLineVisible: false,
-    lastValueVisible: true,
-    crosshairMarkerVisible: false,
-    title: `SMA ${config.period}`,
-  })
-}
-
-function createRsiSeries() {
-  if (!activeChart || rsiSeries) return
-
-  rsiSeries = activeChart.addSeries(
-    LineSeries,
-    {
-      color: '#a78bfa',
-      lineWidth: 2,
-      priceLineVisible: false,
-      lastValueVisible: true,
-      crosshairMarkerVisible: false,
-      title: 'RSI',
-      priceFormat: {
-        type: 'custom',
-        minMove: 0.01,
-        formatter: (value: number) => value.toFixed(2),
-      },
-    },
-    1,
-  )
-
-  rsiSeries.priceScale().applyOptions({
-    autoScale: true,
-    scaleMargins: {
-      top: 0.1,
-      bottom: 0.1,
-    },
-  })
-
-  overboughtLine = rsiSeries.createPriceLine({
-    price: settings.rsi.overbought,
-    color: '#ef5350',
-    lineWidth: 1,
-    lineStyle: LineStyle.Dashed,
-    axisLabelVisible: true,
-    title: 'OB',
-  })
-
-  oversoldLine = rsiSeries.createPriceLine({
-    price: settings.rsi.oversold,
-    color: '#26a69a',
-    lineWidth: 1,
-    lineStyle: LineStyle.Dashed,
-    axisLabelVisible: true,
-    title: 'OS',
-  })
-
-  activeChart.panes()[1]?.setHeight(120)
-}
-
-function syncIndicators() {
-  const chart = chartContext.chart as IChartApi | null
-
-  if (!chart) return
-
-  if (activeChart !== chart) {
-    activeChart = chart
-    smaSeries.fill(null)
-    rsiSeries = null
-    overboughtLine = null
-    oversoldLine = null
-  }
-
-  const candles = props.candles
-
-  settings.sma.forEach((config, index) => {
-    if (!config.enabled) {
-      removeSeries(smaSeries[index])
-      smaSeries[index] = null
-      return
-    }
-
-    createSmaSeries(index)
-
-    const series = smaSeries[index]
-    if (!series) return
-
-    series.applyOptions({
-      color: config.color,
-      title: `SMA ${config.period}`,
-    })
-
-    series.setData(calculateSMA(candles, config.period))
-  })
-
-  if (!settings.rsi.enabled) {
-    removeSeries(rsiSeries)
-    rsiSeries = null
-    overboughtLine = null
-    oversoldLine = null
-    return
-  }
-
-  createRsiSeries()
-
-  if (!rsiSeries) return
-
-  rsiSeries.setData(
-    calculateRSI(candles, settings.rsi.period),
-  )
-
-  if (overboughtLine) {
-    rsiSeries.removePriceLine(overboughtLine)
-  }
-
-  if (oversoldLine) {
-    rsiSeries.removePriceLine(oversoldLine)
-  }
-
-  overboughtLine = rsiSeries.createPriceLine({
-    price: settings.rsi.overbought,
-    color: '#ef5350',
-    lineWidth: 1,
-    lineStyle: LineStyle.Dashed,
-    axisLabelVisible: true,
-    title: 'OB',
-  })
-
-  oversoldLine = rsiSeries.createPriceLine({
-    price: settings.rsi.oversold,
-    color: '#26a69a',
-    lineWidth: 1,
-    lineStyle: LineStyle.Dashed,
-    axisLabelVisible: true,
-    title: 'OS',
-  })
-}
-
-function resetSettings() {
-  Object.assign(settings.rsi, defaults.rsi)
-
-  settings.sma.forEach((item, index) => {
-    Object.assign(item, defaults.sma[index])
-  })
-}
-
-watch(
-  () => [
-    props.candles,
-    props.revision,
-    chartContext.chart,
-    JSON.stringify(settings),
-  ],
-  () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
-    syncIndicators()
-  },
-  {
-    immediate: true,
-    flush: 'post',
-  },
-)
+onMounted(() => {
+  window.addEventListener('pointerdown', closeOutside)
+  window.addEventListener('keydown', onKeydown)
+})
 
 onBeforeUnmount(() => {
-  smaSeries.forEach(removeSeries)
-  removeSeries(rsiSeries)
-
-  smaSeries.fill(null)
-  rsiSeries = null
-  activeChart = null
+  window.removeEventListener('pointerdown', closeOutside)
+  window.removeEventListener('keydown', onKeydown)
 })
 </script>
 
 <style scoped>
-.indicator-controls { display: inline-flex; align-items: center; gap: 4px; flex: none; }
-.indicator-menu { position: relative; color: #d1d4dc; font-size: 12px; }
-.indicator-menu summary { list-style: none; display: flex; align-items: center; justify-content: center; height: 33px; min-width: 42px; padding: 0 9px; border-radius: 5px; cursor: pointer; color: #b8c2d3; font-weight: 600; user-select: none; }
-.indicator-menu summary::-webkit-details-marker { display: none; }
-.indicator-menu summary:hover, .indicator-menu[open] summary { color: var(--tv-accent); background: var(--tv-selected); }
-.settings { position: absolute; z-index: 150; top: calc(100% + 8px); right: 0; width: 245px; max-height: 65vh; overflow-y: auto; padding: 10px; border: 1px solid var(--tv-border-color); border-radius: 9px; background: var(--tv-surface, #191f2b); box-shadow: 0 12px 32px #05080e70; }
-.settings section { padding: 8px 0; border-bottom: 1px solid #303746; }
-.main-toggle { display: flex; align-items: center; gap: 7px; cursor: pointer; }
-.fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
-.fields label { display: flex; flex-direction: column; gap: 4px; color: #9ca8bc; font-size: 10px; }
-.fields input[type="number"] { width: 65px; padding: 5px; color: #e5e7eb; background: #10141c; border: 1px solid #394354; border-radius: 4px; }
-.fields input[type="color"] { width: 65px; height: 27px; padding: 2px; background: #10141c; border: 1px solid #394354; border-radius: 4px; }
-.reset { width: 100%; margin-top: 10px; padding: 7px; color: #d1d4dc; background: #303b50; border: 0; border-radius: 4px; cursor: pointer; }
-.reset:hover { background: #3d4b64; }
-@media (max-width: 590px) { .settings { right: auto; left: 0; } }
+.indicator-manager {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.indicator-menu {
+  position: relative;
+  color: var(--tv-text-secondary);
+  font-size: 12px;
+}
+
+.indicator-menu summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 33px;
+  padding: 0 9px;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.indicator-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.indicator-menu summary:hover,
+.indicator-menu[open] summary {
+  color: var(--tv-text-primary);
+  background: var(--tv-bg-hover);
+}
+
+.indicator-glyph {
+  color: var(--tv-text-primary);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -1px;
+}
+
+.indicator-menu[open] .indicator-glyph {
+  color: var(--tv-accent);
+}
+
+.indicator-popover {
+  position: absolute;
+  z-index: 220;
+  top: calc(100% + 7px);
+  right: 0;
+  width: min(340px, calc(100vw - 20px));
+  max-height: min(72vh, 620px);
+  overflow: auto;
+  color: var(--tv-text-primary);
+  background: var(--tv-surface);
+  border: 1px solid var(--tv-border-color);
+  border-radius: 6px;
+  box-shadow: 0 8px 20px #05080e45;
+}
+
+.popover-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 12px;
+  background: var(--tv-surface);
+  border-bottom: 1px solid var(--tv-hairline);
+}
+
+.popover-heading > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.popover-heading strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.popover-heading small {
+  color: var(--tv-text-secondary);
+  font-size: 10px;
+}
+
+.close-menu {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  color: var(--tv-text-secondary);
+  border-radius: 4px;
+}
+
+.close-menu:hover {
+  color: var(--tv-text-primary);
+  background: var(--tv-bg-hover);
+}
+
+.indicator-group {
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--tv-hairline);
+}
+
+.group-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.group-heading strong {
+  color: var(--tv-text-primary);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.group-heading small {
+  color: var(--tv-text-secondary);
+  font-size: 9px;
+  letter-spacing: .35px;
+}
+
+.indicator-group :deep(.rsi-controls),
+.indicator-group :deep(.sma-controls) {
+  width: 100%;
+}
+
+.indicator-group :deep(.rsi-list),
+.indicator-group :deep(.sma-list) {
+  width: 100%;
+  gap: 6px;
+}
+
+.indicator-group :deep(.rsi-chip),
+.indicator-group :deep(.sma-chip) {
+  background: transparent;
+  border-radius: 4px;
+}
+
+.indicator-group :deep(.rsi-chip button),
+.indicator-group :deep(.sma-chip button) {
+  height: 27px;
+}
+
+.indicator-group :deep(.add-rsi),
+.indicator-group :deep(.add-sma) {
+  height: 27px;
+  color: var(--tv-text-secondary);
+  background: var(--tv-bg-hover);
+  border-color: transparent;
+  border-radius: 4px;
+}
+
+.indicator-group :deep(.add-rsi:hover),
+.indicator-group :deep(.add-sma:hover) {
+  color: var(--tv-accent);
+}
+
+.indicator-popover footer {
+  padding: 9px 12px;
+  color: var(--tv-text-secondary);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+@media (max-width: 590px) {
+  .indicator-label {
+    display: none;
+  }
+
+  .indicator-popover {
+    right: auto;
+    left: 0;
+  }
+}
 </style>
