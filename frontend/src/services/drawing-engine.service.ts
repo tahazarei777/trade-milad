@@ -270,7 +270,7 @@ export class DrawingEngineHost {
 
 
   private applyPositionToolDefaults(drawing: any): void {
-    if (!this.manager || this.hydrateInProgress || !drawing) return
+    if (!this.manager || this.hydrateInProgress || this.suppressHistory || !drawing) return
     if (drawing.kind !== 'long-position' && drawing.kind !== 'short-position') return
 
     const toolId = drawing.kind === 'long-position' ? 'long_position' : 'short_position'
