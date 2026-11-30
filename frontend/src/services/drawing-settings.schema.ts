@@ -71,7 +71,6 @@ const RANGE_KINDS = new Set([
 ]);
 
 const POSITIVE_NUMBER = { min: 0.000001, step: 0.000001 };
-const PRICE_NUMBER = { min: 0.000001, step: "any" as const };
 
 function hasStyleKey(style: DrawingStyle | null, key: keyof DrawingStyle): boolean {
   return style !== null && Object.prototype.hasOwnProperty.call(style, key);
@@ -276,8 +275,8 @@ function buildInputFields(
 ): DrawingSettingsField[] {
   if (mode === "tool") {
     return [
-      numberField("stopPercent", "فاصله حد ضرر از ورود (%)", ...PRICE_NUMBER, 0.1),
-      numberField("targetPercent", "فاصله حد سود از ورود (%)", ...PRICE_NUMBER, 0.1),
+      numberField("stopPercent", "فاصله حد ضرر از ورود (%)", 0.000001, 100000, 0.1),
+      numberField("targetPercent", "فاصله حد سود از ورود (%)", 0.000001, 100000, 0.1),
       numberField("accountSize", "سرمایه حساب", 0.000001, 1_000_000_000_000, "any"),
       numberField("riskPercent", "ریسک حساب (%)", 0.000001, 100, 0.1),
       numberField("leverage", "اهرم", 0.000001, 1_000_000, "any"),
