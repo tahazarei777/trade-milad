@@ -24,7 +24,7 @@
         </select>
       </label>
     </div>
-    <IndicatorControls :candles="market.candles" :revision="market.candleRevision" />
+    <IndicatorControls :candles="market.candles" :revision="market.candleRevision" :timeframe="market.timeframe" />
     <i class="rule"></i>
     <div ref="settingsRoot" class="settings-root">
       <button type="button" class="view-control" :class="{ open: settingsOpen }" :aria-expanded="settingsOpen"
