@@ -1136,6 +1136,7 @@ export class DrawingEngineHost {
   async destroy(): Promise<void> {
     if (this.destroyed || this.stopping) return
     this.stopping = true
+    window.dispatchEvent(new CustomEvent('trade:drawing-object-blur'))
 
     window.removeEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.removeEventListener('trade:drawing-action', this.onDrawingAction)
