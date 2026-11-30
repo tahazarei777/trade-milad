@@ -1,4 +1,4 @@
-import { factoryStyleFor } from 'lightweight-charts-drawing'
+import { factoryStyleFor, type DrawingKind, type DrawingStyle } from 'lightweight-charts-drawing'
 
 export type PositionToolId = "long_position" | "short_position";
 
@@ -24,7 +24,7 @@ export interface PositionSettingsForm extends PositionToolSettings {
 }
 
 export interface DrawingSettingsForm {
-  style: Record<string, any>;
+  style: DrawingStyle;
   text: string;
   name: string;
   entryPrice: number;
@@ -349,8 +349,8 @@ export function buildDrawingSettingsForm(args: {
 }): DrawingSettingsForm {
   const key = canonicalDrawingToolId(args.toolId);
   const defaults = getDrawingToolStyleDefaults(key);
-  const factoryStyle = factoryStyleFor(args.kind as any);
-  const style = {
+  const factoryStyle = factoryStyleFor(args.kind as DrawingKind);
+  const style: DrawingStyle = {
     ...factoryStyle,
     color: "#f0b90b",
     width: 2,
