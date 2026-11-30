@@ -398,13 +398,7 @@ const modalStyle = computed(() => {
   const width = Math.min(460, window.innerWidth - 16);
   const height = Math.min(660, window.innerHeight - 16);
 
-  if (props.mode === "tool") {
-    return {
-      left: "50%",
-      top: "50%",
-      transform: "translate(-50%, -50%)",
-    };
-  }
+  if (props.mode === "tool") return {};
 
   const hint = props.position ?? {
     x: window.innerWidth / 2,
