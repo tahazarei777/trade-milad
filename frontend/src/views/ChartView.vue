@@ -94,7 +94,8 @@ import { getCachedChartSettings, saveChartSettings, syncChartSettings } from '..
 import {useMarketStore} from '../stores/market_store'
 import type {Candle} from '../types'
 
-defineProps<{ grid: boolean, volume: boolean, hollow: boolean }>()
+defineProps<{ volume: boolean, hollow: boolean }>()
+const grid = defineModel<boolean>('grid', { required: true })
 const market = useMarketStore()
 const freePan = ref(false)
 const appearanceSettings = ref<ChartAppearance>({
@@ -109,6 +110,16 @@ const priceFields = [
   {key: 'open', label: 'O', title: 'قیمت باز شدن'}, {key: 'high', label: 'H', title: 'بیشترین قیمت'},
   {key: 'low', label: 'L', title: 'کمترین قیمت'}, {key: 'close', label: 'C', title: 'قیمت بسته شدن'},
 ] as const
+
+watch(() => appearanceSettings.value.gridVisible, visible => {
+  if (grid.value !== visible) grid.value = visible
+}, { immediate: true })
+
+watch(grid, visible => {
+  if (appearanceSettings.value.gridVisible !== visible) {
+    appearanceSettings.value.gridVisible = visible
+  }
+})
 
 watch(appearanceSettings, settings => {
   void saveChartSettings('chart:appearance', { ...settings })
