@@ -148,7 +148,8 @@ function divergences(candles:Candle[],values:Point[]) {
     if(sample.every(x=>x.value<=v.value)&&sample.some(x=>x.value<v.value)){const p=highs[highs.length-1];if(p&&v.index-p.i>=5&&v.index-p.i<=60&&candles[i].high>p.p&&v.value<p.r)markers.push({time:v.time,position:'aboveBar',color:'#f23645',shape:'arrowDown',text:'Bear'});highs.push({i:v.index,p:candles[i].high,r:v.value})}}
   return markers.sort((a,b)=>Number(a.time)-Number(b.time))
 }
-function lineStyle(s:string){return s==='dashed'?LineStyle.Dashed:s==='dotted'?LineStyle.Dotted:LineStyle.Solid}\nfunction rgba(hex:string,opacity:number){const value=hex.replace('#','');const n=parseInt(value.length===3?value.split('').map(x=>x+x).join(''):value,16);return 'rgba('+(n>>16)+','+((n>>8)&255)+','+(n&255)+','+opacity+')'}
+function lineStyle(s:string){return s==='dashed'?LineStyle.Dashed:s==='dotted'?LineStyle.Dotted:LineStyle.Solid}
+function rgba(hex:string,opacity:number){const value=hex.replace('#','');const n=parseInt(value.length===3?value.split('').map(x=>x+x).join(''):value,16);return 'rgba('+(n>>16)+','+((n>>8)&255)+','+(n&255)+','+opacity+')'}
 function create(item:Settings,chart:IChartApi):Instance {
   const pane=chart.panes().length
   const background=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:30},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(126,87,194,0.08)',topFillColor2:'rgba(126,87,194,0.08)',bottomFillColor1:'rgba(126,87,194,0.08)',bottomFillColor2:'rgba(126,87,194,0.08)',priceLineVisible:false,lastValueVisible:false},pane)
