@@ -233,18 +233,16 @@ export function buildDrawingSettingsForm(args: {
   const positionTool = isPositionTool(key);
   const position = positionTool ? getPositionToolSettings(key) : null;
   if (position) {
-    Object.assign(style, {
-      stopColor: position.stopColor,
-      targetColor: position.targetColor,
-      stopTransparency: position.stopTransparency,
-      targetTransparency: position.targetTransparency,
-      accountSize: position.accountSize,
-      riskPercent: position.riskPercent,
-      leverage: position.leverage,
-      lotSize: position.lotSize,
-      showStats: position.showStats,
-      compactStats: position.compactStats,
-    });
+    style.stopColor ??= position.stopColor;
+    style.targetColor ??= position.targetColor;
+    style.stopTransparency ??= position.stopTransparency;
+    style.targetTransparency ??= position.targetTransparency;
+    style.accountSize ??= position.accountSize;
+    style.riskPercent ??= position.riskPercent;
+    style.leverage ??= position.leverage;
+    style.lotSize ??= position.lotSize;
+    style.showStats ??= position.showStats;
+    style.compactStats ??= position.compactStats;
   }
   const entryPrice = Number(args.drawing?.points?.[0]?.price ?? 0);
   const stopLevel = Number(style.stopLevel ?? (entryPrice > 0 ? entryPrice * (position?.stopPercent ?? 0.5) / 100 : 0));
