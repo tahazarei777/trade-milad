@@ -80,7 +80,7 @@ interface Settings {
   visibility: Record<VisibilityKey, boolean>
 }
 type Line = ISeriesApi<'Line'>
-type Instance = { rsi: Line; ma: Line; upperBand: Line; lowerBand: Line; background: ISeriesApi<'Baseline'>; levels: Array<ReturnType<Line['createPriceLine']>>; markers: { setMarkers(markers: unknown[]): void } }
+type Instance = { rsi: Line; ma: Line; upperBand: Line; lowerBand: Line; background: ISeriesApi<'Baseline'>; levels: Array<ReturnType<Line['createPriceLine']>>; markers: ReturnType<typeof createSeriesMarkers> }
 const props = defineProps<{ candles: Candle[]; revision: number; timeframe: string }>()
 const context = useChartContextStore()
 const key = 'trade-milad-rsi-indicators-v2'
@@ -112,7 +112,8 @@ function aggregate(input:Candle[],target:number,chartTf:number,wait:boolean):Can
   if(!target||target<=chartTf)return input
   const map=new Map<number,Candle>()
   for(const c of input){const t=time(c),bucket=Math.floor(t/target)*target,old=map.get(bucket);if(!old)map.set(bucket,{...c,time:bucket});else{old.high=Math.max(old.high,c.high);old.low=Math.min(old.low,c.low);old.close=c.close;old.volume+=c.volume}}
-  const out=[...map.values()].sort((a,b)=>a.time-b.time)
+  let out=[...map.values()].sort((a,b)=>a.time-b.time)
+  if(!wait && out.length && target > chartTf) { const filled:Candle[]=[]; for(const candle of out){ const previous=filled[filled.length-1]; if(previous){ for(let t=time(previous)+target;t<time(candle);t+=target) filled.push({...previous,time:t,open:previous.close,high:previous.close,low:previous.close,close:previous.close,volume:0}) } filled.push(candle) } out=filled }
   if(wait&&out.length&&out[out.length-1].time+target>time(input[input.length-1])+chartTf)out.pop()
   return out
 }
@@ -147,7 +148,7 @@ function divergences(candles:Candle[],values:Point[]) {
     if(sample.every(x=>x.value<=v.value)&&sample.some(x=>x.value<v.value)){const p=highs[highs.length-1];if(p&&v.index-p.i>=5&&v.index-p.i<=60&&candles[i].high>p.p&&v.value<p.r)markers.push({time:v.time,position:'aboveBar',color:'#f23645',shape:'arrowDown',text:'Bear'});highs.push({i:v.index,p:candles[i].high,r:v.value})}}
   return markers.sort((a,b)=>Number(a.time)-Number(b.time))
 }
-function lineStyle(s:string){return s==='dashed'?LineStyle.Dashed:s==='dotted'?LineStyle.Dotted:LineStyle.Solid}
+function lineStyle(s:string){return s==='dashed'?LineStyle.Dashed:s==='dotted'?LineStyle.Dotted:LineStyle.Solid}\nfunction rgba(hex:string,opacity:number){const value=hex.replace('#','');const n=parseInt(value.length===3?value.split('').map(x=>x+x).join(''):value,16);return 'rgba('+(n>>16)+','+((n>>8)&255)+','+(n&255)+','+opacity+')'}
 function create(item:Settings,chart:IChartApi):Instance {
   const pane=chart.panes().length
   const background=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:30},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(126,87,194,0.08)',topFillColor2:'rgba(126,87,194,0.08)',bottomFillColor1:'rgba(126,87,194,0.08)',bottomFillColor2:'rgba(126,87,194,0.08)',priceLineVisible:false,lastValueVisible:false},pane)
@@ -174,10 +175,10 @@ function sync(item:Settings,chart:IChartApi){
   inst.ma.applyOptions({color:item.style.maColor,lineWidth:item.style.maWidth as 1|2|3|4,visible:visible&&item.style.showMa&&item.inputs.maType!=='none'})
   inst.upperBand.applyOptions({color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,visible:visible&&item.style.showBollinger&&item.inputs.maType==='sma-bb'})
   inst.lowerBand.applyOptions({color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,visible:visible&&item.style.showBollinger&&item.inputs.maType==='sma-bb'})
-  inst.background.applyOptions({topFillColor1:'rgba(126,87,194,'+(item.style.backgroundOpacity/100)+')',topFillColor2:'rgba(126,87,194,'+(item.style.backgroundOpacity/100)+')',bottomFillColor1:'rgba(126,87,194,'+(item.style.backgroundOpacity/100)+')',bottomFillColor2:'rgba(126,87,194,'+(item.style.backgroundOpacity/100)+')',visible:visible&&item.style.showBackground})
+  inst.background.applyOptions({topFillColor1:rgba(item.style.backgroundColor,item.style.backgroundOpacity/100),topFillColor2:rgba(item.style.backgroundColor,item.style.backgroundOpacity/100),bottomFillColor1:rgba(item.style.backgroundColor,item.style.backgroundOpacity/100),bottomFillColor2:rgba(item.style.backgroundColor,item.style.backgroundOpacity/100),visible:visible&&item.style.showBackground})
   const levelSettings=[{show:item.style.showUpper,color:item.style.upperColor,style:item.style.upperLine,title:'70'},{show:item.style.showMiddle,color:item.style.middleColor,style:item.style.middleLine,title:'50'},{show:item.style.showLower,color:item.style.lowerColor,style:item.style.lowerLine,title:'30'}]
   inst.levels.forEach((line,i)=>line.applyOptions({color:levelSettings[i].color,lineStyle:lineStyle(levelSettings[i].style),axisLabelVisible:visible&&levelSettings[i].show,lineVisible:visible&&levelSettings[i].show,title:levelSettings[i].title}))
-  inst.markers.setMarkers(visible&&item.inputs.divergence?divergences(data,rsi):[])
+  inst.markers.setMarkers((visible&&item.inputs.divergence?divergences(data,rsi):[]) as Parameters<typeof inst.markers.setMarkers>[0])
 }
 function remove(id:string){const chart=context.chart as IChartApi|null,inst=instances.get(id);if(!chart||!inst)return;[inst.rsi,inst.ma,inst.upperBand,inst.lowerBand,inst.background].forEach(s=>{try{chart.removeSeries(s)}catch{}});instances.delete(id)}
 function syncAll(){const chart=context.chart as IChartApi|null;if(!chart)return;settings.forEach(item=>{if(item.enabled||instances.has(item.id))sync(item,chart)});[...instances.keys()].forEach(id=>{if(!settings.some(x=>x.id===id))remove(id)})}
