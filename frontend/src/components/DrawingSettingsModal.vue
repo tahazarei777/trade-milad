@@ -1,9 +1,16 @@
 <template>
-  <div v-if="visible" class="settings-backdrop" @click.self="emit('close')">
+  <div
+    v-if="visible"
+    class="settings-backdrop"
+    :class="{ 'settings-backdrop--floating': mode === 'drawing' }"
+    @click.self="emit('close')"
+  >
     <section
       class="settings-dialog"
+      :class="{ 'settings-dialog--floating': mode === 'drawing' }"
+      :style="mode === 'drawing' ? floatingDialogStyle : undefined"
       role="dialog"
-      aria-modal="true"
+      :aria-modal="mode === 'tool' ? 'true' : 'false'"
       :aria-label="dialogTitle"
       dir="rtl"
       @click.stop
@@ -169,6 +176,7 @@ const props = defineProps<{
   kind: string;
   direction: "long" | "short" | null;
   initialValues: DrawingSettingsForm;
+  position?: { x: number; y: number };
 }>();
 
 const emit = defineEmits<{
@@ -183,6 +191,27 @@ const isPosition = computed(() => props.kind === "long-position" || props.kind =
 const dialogTitle = computed(() => {
   const name = props.kind.replace(/-/g, " ");
   return props.mode === "tool" ? `تنظیمات پیش‌فرض ابزار ${name}` : `تنظیمات شکل ${name}`;
+});
+const floatingDialogStyle = computed(() => {
+  if (props.mode !== "drawing" || !props.position || typeof window === "undefined") return {};
+
+  const width = Math.min(440, window.innerWidth - 16);
+  const height = Math.min(660, window.innerHeight - 16);
+  const gap = 18;
+
+  let left = props.position.x + gap;
+  if (left + width > window.innerWidth - 8) {
+    left = props.position.x - width - gap;
+  }
+  left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+
+  let top = props.position.y - 90;
+  top = Math.max(8, Math.min(top, window.innerHeight - height - 8));
+
+  return {
+    left: `${left}px`,
+    top: `${top}px`,
+  };
 });
 
 watch(
@@ -257,6 +286,9 @@ function save(): void {
 <style scoped>
 .settings-backdrop{position:fixed;inset:0;z-index:1200;display:grid;place-items:center;padding:18px;background:rgba(3,7,14,.72);backdrop-filter:blur(3px)}
 .settings-dialog{width:min(480px,calc(100vw - 28px));max-height:min(720px,calc(100dvh - 36px));display:flex;flex-direction:column;overflow:hidden;color:#d7deeb;background:#171d29;border:1px solid #354054;border-radius:12px;box-shadow:0 22px 70px rgba(0,0,0,.48);font-size:13px}
+.settings-backdrop--floating{display:block;padding:0;background:transparent;backdrop-filter:none;pointer-events:none}
+.settings-dialog--floating{position:fixed;width:min(440px,calc(100vw - 16px));max-height:min(660px,calc(100dvh - 16px));margin:0;pointer-events:auto;box-shadow:0 14px 42px rgba(0,0,0,.52);border-color:#47546b}
+.settings-dialog--floating::before{content:"";position:absolute;top:-6px;right:26px;width:10px;height:10px;transform:rotate(45deg);background:#171d29;border-top:1px solid #47546b;border-left:1px solid #47546b}
 .dialog-header{min-height:66px;display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #2b3444}
 .dialog-header strong{display:block;font-size:14px}.dialog-header small{display:block;margin-top:5px;color:#8491a8;font-size:11px}
 .close-button{width:30px;height:30px;border:0;border-radius:6px;color:#aab5c7;background:transparent;font-size:22px;cursor:pointer}
