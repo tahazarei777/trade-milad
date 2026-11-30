@@ -445,21 +445,31 @@ function handleDrawingSettingsRequest(event: Event): void {
   const drawing = detail?.drawing
   if (!drawing?.id || !drawing.kind) return
 
-  const toolId = drawing.kind.replace(/-/g, '_')
-  settingsDialog.value = {
-    mode: 'drawing',
-    toolId,
-    kind: drawing.kind,
-    direction: drawing.kind === 'long-position' ? 'long' : drawing.kind === 'short-position' ? 'short' : null,
-    drawingId: drawing.id,
-    initialValues: buildDrawingSettingsForm({
+  try {
+    const toolId = drawing.kind.replace(/-/g, '_')
+    const initialValues = buildDrawingSettingsForm({
       toolId,
       kind: drawing.kind,
       mode: 'drawing',
       drawing,
-    }),
+    })
+    settingsDialog.value = {
+      mode: 'drawing',
+      toolId,
+      kind: drawing.kind,
+      direction: drawing.kind === 'long-position' ? 'long' : drawing.kind === 'short-position' ? 'short' : null,
+      drawingId: drawing.id,
+      initialValues,
+    }
+    activeCategory.value = null
+  } catch (error) {
+    console.error('[drawing-settings] could not open drawing settings', error)
+    showNotification(
+      'تنظیمات ترسیم',
+      error instanceof Error ? error.message : 'باز کردن تنظیمات این شکل ناموفق بود.',
+      'error',
+    )
   }
-  activeCategory.value = null
 }
 
 function saveSettings(values: DrawingSettingsForm): void {
