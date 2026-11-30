@@ -1,6 +1,6 @@
 <template>
   <div class="chart-settings" dir="rtl">
-    <button class="settings-trigger" type="button" title="تنظیمات چارت" @click="openDialog">⚙ تنظیمات چارت</button>
+    <button class="settings-trigger" type="button" title="تنظیمات چارت" aria-label="تنظیمات چارت" @click="openDialog">⚙</button>
     <div v-if="open" class="backdrop" @pointerdown.self="cancel">
       <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="chart-settings-title">
         <header>
@@ -87,7 +87,7 @@ function apply() {
 </script>
 
 <style scoped>
-.chart-settings{display:inline-flex}.settings-trigger{height:28px;padding:0 10px;border:1px solid var(--tv-border-color);border-radius:5px;color:var(--tv-text-secondary);font-size:11px}.settings-trigger:hover{color:var(--tv-text-primary);background:var(--tv-selected)}
+.chart-settings{display:inline-flex;flex:none;align-items:center}.settings-trigger{display:grid;place-items:center;width:28px;height:28px;padding:0;border:1px solid transparent;border-radius:4px;color:var(--tv-text-secondary);font-size:17px;line-height:1}.settings-trigger:hover{color:var(--tv-text-primary);background:var(--tv-bg-hover);border-color:var(--tv-border-color)}.settings-trigger:focus-visible{outline:2px solid var(--tv-accent);outline-offset:-2px}
 .backdrop{position:fixed;inset:0;z-index:650;display:grid;place-items:center;padding:16px;background:#05080db8}.dialog{width:min(420px,100%);max-height:88vh;display:flex;flex-direction:column;overflow:hidden;color:#d1d4dc;background:#191f2b;border:1px solid #394354;border-radius:9px;box-shadow:0 18px 55px #0009;direction:ltr}
 header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #303746}header div{display:flex;flex-direction:column;gap:3px}header strong{font-size:14px}header small{color:#8995a8;font-size:11px}.close{font-size:22px;color:#aab4c4}
 .tabs{display:flex;padding:0 12px;border-bottom:1px solid #303746}.tabs button{padding:11px 12px;color:#929db0;font-size:12px;border-bottom:2px solid transparent}.tabs button.active{color:#fff;border-bottom-color:#2962ff}
