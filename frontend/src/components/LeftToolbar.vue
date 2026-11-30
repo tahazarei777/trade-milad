@@ -138,7 +138,7 @@ import axios from 'axios'
 import UiIcon from './UiIcon.vue'
 import DrawingSettingsModal from './DrawingSettingsModal.vue'
 import DrawingObjectActions from './DrawingObjectActions.vue'
-import { buildDrawingSettingsForm, drawingKindFromToolId, saveDrawingToolSettings, type DrawingSettingsForm } from '../services/drawing-settings.service'
+import { buildDrawingSettingsForm, drawingKindFromToolId, saveDrawingToolSettingsToServer, syncDrawingToolSettingsFromServer, type DrawingSettingsForm } from '../services/drawing-settings.service'
 
 import {computed, onBeforeUnmount, onMounted, ref, watch,} from 'vue'
 
@@ -585,19 +585,19 @@ function closeFocusedDrawingActions(): void {
   }))
 }
 
-function saveSettings(values: DrawingSettingsForm): void {
+async function saveSettings(values: DrawingSettingsForm): Promise<void> {
   const dialog = settingsDialog.value
   if (!dialog) return
 
   if (dialog.mode === 'tool') {
     try {
-      saveDrawingToolSettings(dialog.toolId, values)
-      showNotification('تنظیمات ابزار', 'تنظیمات پیش‌فرض این ابزار برای ترسیم‌های بعدی ذخیره شد.', 'success')
+      await saveDrawingToolSettingsToServer(dialog.toolId, values)
+      showNotification('تنظیمات ابزار', 'تنظیمات پیش‌فرض این ابزار در مرورگر و بک‌اند ذخیره شد.', 'success')
     } catch (error) {
       showNotification(
         'ذخیره تنظیمات',
         error instanceof Error ? error.message : 'ذخیره تنظیمات ناموفق بود.',
-        'error',
+        'warning',
       )
       return
     }
@@ -1227,6 +1227,13 @@ onMounted(async () => {
   )
 
   loading.value = true
+
+  try {
+    await syncDrawingToolSettingsFromServer()
+  } catch (error) {
+    // Keep using the local cache when the backend is temporarily unavailable.
+    console.warn('[drawing-settings] server sync failed; using local settings', error)
+  }
 
   try {
     await loadPlugins()

@@ -733,6 +733,7 @@ export class DrawingEngineHost {
         }
         if (row.geometry?.text !== undefined) loadedDrawing.text = row.geometry.text
         if (row.geometry?.glyph !== undefined) loadedDrawing.glyph = row.geometry.glyph
+        if (row.geometry?.name !== undefined) loadedDrawing.name = row.geometry.name
 
         const managerId = this.manager.add(loadedDrawing as any)
 

@@ -27,6 +27,9 @@ from app.infrastructure.messaging.market_stream_manager import (
 from app.presentation.api.drawings import (
     router as drawings_router,
 )
+from app.presentation.api.drawing_tool_settings import (
+    router as drawing_tool_settings_router,
+)
 from app.presentation.api.liquidations import (
     router as liquidations_router,
 )
@@ -84,6 +87,7 @@ app.include_router(market_api.router)
 app.include_router(market_websocket_router)
 app.include_router(order_book_websocket_router)
 app.include_router(drawings_router)
+app.include_router(drawing_tool_settings_router)
 app.include_router(liquidations_router)
 from app.plugins.loader import register_plugins
 register_plugins(app)

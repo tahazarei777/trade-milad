@@ -185,6 +185,149 @@ export function saveDrawingToolSettings(
   }
 }
 
+
+const DRAWING_TOOL_SETTINGS_API = "/api/drawing-tool-settings";
+const PENDING_SETTINGS_SYNC_KEY = "trade:drawing-tool-settings-pending:v1";
+
+function buildToolSettingsPayload(toolId: string): Record<string, any> {
+  const key = canonicalDrawingToolId(toolId);
+  const saved = readRecord(DRAWING_STORAGE_KEY)[key] ?? {};
+  const position = isPositionTool(key) ? getPositionToolSettings(key) : null;
+
+  return {
+    style: { ...(saved.style ?? {}) },
+    ...(typeof saved.text === "string" ? { text: saved.text } : {}),
+    ...(typeof saved.name === "string" ? { name: saved.name } : {}),
+    ...(position ? {
+      position: {
+        stopPercent: position.stopPercent,
+        targetPercent: position.targetPercent,
+        accountSize: position.accountSize,
+        riskPercent: position.riskPercent,
+        leverage: position.leverage,
+        lotSize: position.lotSize,
+        stopColor: position.stopColor,
+        targetColor: position.targetColor,
+        stopTransparency: position.stopTransparency,
+        targetTransparency: position.targetTransparency,
+        showStats: position.showStats,
+        compactStats: position.compactStats,
+      },
+    } : {}),
+  };
+}
+
+async function putToolSettings(toolId: string, settings: Record<string, any>): Promise<void> {
+  const response = await fetch(`${DRAWING_TOOL_SETTINGS_API}/${encodeURIComponent(canonicalDrawingToolId(toolId))}`, {
+    method: "PUT",
+    headers: {
+      "Accept": "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ settings }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`ذخیره تنظیمات در بک‌اند ناموفق بود (${response.status}).`);
+  }
+}
+
+/**
+ * Loads server defaults into the local cache before DrawingManager starts.
+ * Older localStorage-only settings are uploaded once, so upgrading the app
+ * does not discard settings already saved by the user.
+ */
+export async function syncDrawingToolSettingsFromServer(): Promise<void> {
+  if (typeof window === "undefined") return;
+
+  const response = await fetch(DRAWING_TOOL_SETTINGS_API, {
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) {
+    throw new Error(`دریافت تنظیمات ابزارها از بک‌اند ناموفق بود (${response.status}).`);
+  }
+
+  const payload = await response.json() as {
+    settings?: Array<{ tool_id?: string; settings?: Record<string, any> }>;
+  };
+  const remoteRows = Array.isArray(payload.settings) ? payload.settings : [];
+  const drawingSettings = readRecord(DRAWING_STORAGE_KEY);
+  const positionSettings = readRecord(POSITION_STORAGE_KEY);
+  const pending = readRecord(PENDING_SETTINGS_SYNC_KEY);
+  const remoteKeys = new Set<string>();
+
+  for (const row of remoteRows) {
+    if (!row || typeof row.tool_id !== "string" || !row.settings || typeof row.settings !== "object") continue;
+
+    const key = canonicalDrawingToolId(row.tool_id);
+    remoteKeys.add(key);
+
+    // An unsynchronized local edit wins over the older server snapshot.
+    if (pending[key] === true) continue;
+
+    const remote = row.settings;
+    drawingSettings[key] = {
+      style: remote.style && typeof remote.style === "object" && !Array.isArray(remote.style)
+        ? { ...remote.style }
+        : {},
+      ...(typeof remote.text === "string" ? { text: remote.text } : {}),
+      ...(typeof remote.name === "string" ? { name: remote.name } : {}),
+    };
+
+    if (isPositionTool(key) && remote.position && typeof remote.position === "object") {
+      positionSettings[key] = {
+        ...DEFAULT_POSITION_TOOL_SETTINGS,
+        ...remote.position,
+      };
+    }
+  }
+
+  writeRecord(DRAWING_STORAGE_KEY, drawingSettings);
+  writeRecord(POSITION_STORAGE_KEY, positionSettings);
+
+  // Upload legacy local defaults that have no server record, plus edits queued
+  // while the backend was unavailable.
+  const localKeys = new Set([
+    ...Object.keys(drawingSettings).map(canonicalDrawingToolId),
+    ...Object.keys(positionSettings).map(canonicalDrawingToolId),
+    ...Object.keys(pending).filter(key => pending[key] === true),
+  ]);
+
+  for (const key of localKeys) {
+    if (remoteKeys.has(key) && pending[key] !== true) continue;
+
+    await putToolSettings(key, buildToolSettingsPayload(key));
+    delete pending[key];
+  }
+
+  writeRecord(PENDING_SETTINGS_SYNC_KEY, pending);
+}
+
+/**
+ * Persists tool defaults locally first, then to the backend.
+ * Failed requests remain queued and are retried during the next startup sync.
+ */
+export async function saveDrawingToolSettingsToServer(
+  toolId: string,
+  values: DrawingSettingsForm,
+): Promise<void> {
+  const key = canonicalDrawingToolId(toolId);
+  saveDrawingToolSettings(key, values);
+
+  const pending = readRecord(PENDING_SETTINGS_SYNC_KEY);
+  pending[key] = true;
+  writeRecord(PENDING_SETTINGS_SYNC_KEY, pending);
+
+  try {
+    await putToolSettings(key, buildToolSettingsPayload(key));
+    delete pending[key];
+    writeRecord(PENDING_SETTINGS_SYNC_KEY, pending);
+  } catch {
+    writeRecord(PENDING_SETTINGS_SYNC_KEY, pending);
+    throw new Error("تنظیمات در مرورگر ذخیره شد، اما همگام‌سازی با بک‌اند انجام نشد. پس از برقراری اتصال، دوباره تلاش می‌شود.");
+  }
+}
+
 export function getDrawingToolContentDefaults(toolIdOrKind: string): { text?: string; name?: string } {
   const saved = readRecord(DRAWING_STORAGE_KEY)[canonicalDrawingToolId(toolIdOrKind)];
   return {
