@@ -206,6 +206,7 @@ export class DrawingEngineHost {
       interactive: true,
     })
 
+    this.container.addEventListener('dblclick', this.onDrawingDoubleClick, true)
     this.attachManagerEvents()
     window.addEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.addEventListener('trade:drawing-action', this.onDrawingAction)
@@ -485,6 +486,31 @@ export class DrawingEngineHost {
     this.manager.select([])
   }
 
+  private readonly onDrawingDoubleClick = (): void => {
+    if (!this.manager) return
+
+    // Read the selection synchronously; no timer is used for the double-click request.
+    const selectedIds = this.manager.selection()
+    if (selectedIds.length !== 1) return
+
+    const drawing = this.manager.get(selectedIds[0])
+    if (!drawing) return
+
+    window.dispatchEvent(new CustomEvent('trade:drawing-settings-request', {
+      detail: {
+        drawing: {
+          id: drawing.id,
+          kind: drawing.kind,
+          points: drawing.points.map(point => ({ ...point })),
+          style: { ...drawing.style },
+          text: drawing.text ?? '',
+          name: drawing.name ?? '',
+        },
+        position: this.getDrawingSettingsAnchor(drawing),
+      },
+    }))
+  }
+
   private readonly onDrawingSettingsApply = (event: Event): void => {
     if (!this.manager) return
 
@@ -494,7 +520,7 @@ export class DrawingEngineHost {
     }>).detail
     if (!detail?.drawingId || !detail.values) return
 
-    const drawing = this.manager.get(detail.drawingId) as any
+    const drawing = this.manager.get(detail.drawingId)
     if (!drawing) {
       this.notify('تنظیمات ترسیم', 'این شکل دیگر روی چارت وجود ندارد.', 'warning')
       return
@@ -505,20 +531,27 @@ export class DrawingEngineHost {
     }
 
     const values = detail.values
-    const style = {
-      ...(drawing.style ?? {}),
-      ...(values.style ?? {}),
-    }
-    let points = Array.isArray(drawing.points)
-      ? drawing.points.map((point: any) => ({ ...point }))
-      : []
-
     const isLong = drawing.kind === 'long-position'
     const isShort = drawing.kind === 'short-position'
+    const style: Drawing['style'] = {
+      ...drawing.style,
+      ...values.style,
+    };
+
+    // Copy dynamic level definitions so the edit is included in this single update.
+    if (Array.isArray(values.style.levels)) {
+      style.levels = values.style.levels.map(level => ({ ...level }))
+    }
+    if (Array.isArray(values.style.vLevels)) {
+      style.vLevels = values.style.vLevels.map(level => ({ ...level }))
+    }
+
+    let points = drawing.points.map(point => ({ ...point }))
+
     if (isLong || isShort) {
-      const entryPrice = Number(values.entryPrice)
-      const stopPrice = Number(values.stopPrice)
-      const targetPrice = Number(values.targetPrice)
+      const entryPrice = values.entryPrice
+      const stopPrice = values.stopPrice
+      const targetPrice = values.targetPrice
       const validPrices = [entryPrice, stopPrice, targetPrice]
         .every(value => Number.isFinite(value) && value > 0)
       const validDirection = isLong
@@ -529,31 +562,31 @@ export class DrawingEngineHost {
         values.riskPercent,
         values.leverage,
         values.lotSize,
-      ].every(value => Number.isFinite(Number(value)) && Number(value) > 0)
-        && Number(values.riskPercent) <= 100
+      ].every(value => Number.isFinite(value) && value > 0)
+        && values.riskPercent <= 100
 
       if (!validPrices || !validDirection || !validRisk || points.length < 2) {
         this.notify('تنظیمات موقعیت', 'قیمت ورود، حد سود، حد ضرر یا مقادیر ریسک معتبر نیستند.', 'warning')
         return
       }
 
-      points = points.map((point: any, index: number) => (
+      points = points.map((point, index) => (
         index < 2 ? { ...point, price: entryPrice } : point
       ))
       style.stopLevel = Math.abs(entryPrice - stopPrice)
       style.profitLevel = Math.abs(targetPrice - entryPrice)
-      style.accountSize = Number(values.accountSize)
-      style.riskPercent = Number(values.riskPercent)
-      style.leverage = Number(values.leverage)
-      style.lotSize = Number(values.lotSize)
+      style.accountSize = values.accountSize
+      style.riskPercent = values.riskPercent
+      style.leverage = values.leverage
+      style.lotSize = values.lotSize
     }
 
-    const updated: any = { ...drawing, points, style }
-    if (values.text !== undefined && (drawing.text !== undefined || values.text.trim())) {
-      updated.text = values.text
-    }
-    if (values.name !== undefined) {
-      updated.name = values.name.trim() || undefined
+    const updated: Drawing = {
+      ...drawing,
+      points,
+      style,
+      text: values.text,
+      name: values.name.trim() || undefined,
     }
 
     this.manager.update(updated)
@@ -1159,6 +1192,7 @@ export class DrawingEngineHost {
     await this.persistQueue
 
     this.destroyed = true
+    this.container.removeEventListener('dblclick', this.onDrawingDoubleClick, true)
     if (this.selectedPositionFrame !== null) {
       window.cancelAnimationFrame(this.selectedPositionFrame)
       this.selectedPositionFrame = null
