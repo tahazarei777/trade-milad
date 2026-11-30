@@ -355,6 +355,7 @@ export class DrawingEngineHost {
           style: { ...(drawing as any).style ?? {} },
           text: (drawing as any).text ?? '',
           name: (drawing as any).name ?? '',
+          locked: (drawing as any).locked === true,
         },
         position: this.getDrawingSettingsAnchor(drawing as any),
       },
