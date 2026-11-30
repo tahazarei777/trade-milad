@@ -547,8 +547,14 @@ export class DrawingEngineHost {
       style.vLevels = values.style.vLevels.map(level => ({ ...level }))
     }
 
-    const text = values.text
-    const name = values.name.trim() || undefined
+    const textPatch = values.text.length > 0 || drawing.text !== undefined
+      ? { text: values.text }
+      : {}
+    const trimmedName = values.name.trim()
+    const namePatch = trimmedName.length > 0 || drawing.name !== undefined
+      ? { name: trimmedName || undefined }
+      : {}
+
     let updated: Drawing
 
     if (drawing.kind === 'long-position' || drawing.kind === 'short-position') {
@@ -574,8 +580,7 @@ export class DrawingEngineHost {
         return
       }
 
-      // Position drawings have two anchors: entry and close time. Keep both
-      // anchors and align their prices when the entry price changes.
+      // Position drawings are placed with one click but store two price anchors.
       const points: typeof drawing.points = [
         { ...drawing.points[0], price: entryPrice },
         { ...drawing.points[1], price: entryPrice },
@@ -593,16 +598,16 @@ export class DrawingEngineHost {
         ...drawing,
         points,
         style,
-        text,
-        name,
+        ...textPatch,
+        ...namePatch,
       }
     } else {
       // Preserve the original point tuple for every non-position drawing.
       updated = {
         ...drawing,
         style,
-        text,
-        name,
+        ...textPatch,
+        ...namePatch,
       }
     }
 
