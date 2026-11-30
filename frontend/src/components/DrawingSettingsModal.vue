@@ -531,7 +531,7 @@ function save(): void {
   font-size: 12px;
 }
 .settings-tabs button.active { color: #f0b90b; border-bottom-color: #f0b90b; }
-.dialog-content { overflow-y: auto; min-height: 0; padding: 16px; }
+.dialog-content { flex: 1 1 auto; overflow-y: auto; min-height: 0; padding: 16px; }
 .settings-section { display: grid; gap: 13px; }
 .field { display: grid; gap: 6px; color: #b9c4d5; }
 .field-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
