@@ -38,7 +38,7 @@
           <section v-for="(line, index) in current.style.lines" :key="index" class="line-style">
             <div class="line-style-head">
               <label><input v-model="line.visible" type="checkbox"> SMA {{ index + 1 }}</label>
-              <input v-model="line.color" type="color" :aria-label="'SMA ' + (index + 1) + ' color">
+              <input v-model="line.color" type="color" :aria-label="'SMA ' + (index + 1) + ' color'">
             </div>
             <div class="line-style-options">
               <label>Width
