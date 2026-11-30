@@ -342,7 +342,7 @@ export class DrawingEngineHost {
 
     const drawing = this.manager.get(selectedIds[0])
     if (!drawing) {
-      window.dispatchEvent(new CustomEvent('trade:drawing-settings-close'))
+      window.dispatchEvent(new CustomEvent('trade:drawing-object-blur'))
       return
     }
 
