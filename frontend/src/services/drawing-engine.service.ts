@@ -549,6 +549,7 @@ export class DrawingEngineHost {
 
     const text = values.text
     const name = values.name.trim() || undefined
+    let updated: Drawing
 
     if (drawing.kind === 'long-position' || drawing.kind === 'short-position') {
       const isLong = drawing.kind === 'long-position'
@@ -588,25 +589,24 @@ export class DrawingEngineHost {
       style.leverage = values.leverage
       style.lotSize = values.lotSize
 
-      const updated: Drawing = {
+      updated = {
         ...drawing,
         points,
         style,
         text,
         name,
       }
-      this.manager.update(updated)
     } else {
       // Preserve the original point tuple for every non-position drawing.
-      const updated: Drawing = {
+      updated = {
         ...drawing,
         style,
         text,
         name,
       }
-      this.manager.update(updated)
     }
 
+    this.manager.update(updated)
     this.notify('تنظیمات ترسیم', 'تغییرات روی همین شکل اعمال و ذخیره شد.', 'success')
   }
 
