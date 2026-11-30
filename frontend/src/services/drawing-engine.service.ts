@@ -486,7 +486,7 @@ export class DrawingEngineHost {
     this.manager.select([])
   }
 
-  private readonly onDrawingDoubleClick = (): void => {
+  private readonly onDrawingDoubleClick = (event: MouseEvent): void => {
     if (!this.manager) return
 
     // Read the selection synchronously; no timer is used for the double-click request.
@@ -495,6 +495,9 @@ export class DrawingEngineHost {
 
     const drawing = this.manager.get(selectedIds[0])
     if (!drawing) return
+
+    event.preventDefault()
+    event.stopImmediatePropagation()
 
     window.dispatchEvent(new CustomEvent('trade:drawing-settings-request', {
       detail: {
