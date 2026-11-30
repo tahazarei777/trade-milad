@@ -660,6 +660,18 @@ function getPluginMarketKey(_pluginId: string): string {
 let reconciliation = Promise.resolve()
 let unmounted = false
 
+let drawingSettingsSyncPromise: Promise<void> | null = null
+
+function ensureDrawingSettingsSynced(): Promise<void> {
+  if (!drawingSettingsSyncPromise) {
+    drawingSettingsSyncPromise = syncDrawingToolSettingsFromServer().catch(error => {
+      // Local settings remain usable when the backend is offline.
+      console.warn('[drawing-settings] server sync failed; using local settings', error)
+    })
+  }
+  return drawingSettingsSyncPromise
+}
+
 let drawingEngineHost: DrawingEngineHost | null = null
 let drawingEngineSequence = 0
 let drawingEngineQueue: Promise<void> = Promise.resolve()
@@ -682,6 +694,9 @@ async function reconcileDrawingEngine(sequence: number): Promise<void> {
   const container = ctxStore.container
 
   if (!chart || !series || !container) return
+
+  await ensureDrawingSettingsSynced()
+  if (sequence !== drawingEngineSequence || unmounted) return
 
   const marketSnapshot = {
     exchange: market.exchange,
@@ -1228,12 +1243,7 @@ onMounted(async () => {
 
   loading.value = true
 
-  try {
-    await syncDrawingToolSettingsFromServer()
-  } catch (error) {
-    // Keep using the local cache when the backend is temporarily unavailable.
-    console.warn('[drawing-settings] server sync failed; using local settings', error)
-  }
+  await ensureDrawingSettingsSynced()
 
   try {
     await loadPlugins()
