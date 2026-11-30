@@ -40,5 +40,8 @@ jobs:
       - name: Check migration consistency
         run: python manage.py makemigrations --check --dry-run
 
+      - name: Apply database migrations
+        run: python manage.py migrate --noinput
+
       - name: Run tests
         run: python -m pytest -q
