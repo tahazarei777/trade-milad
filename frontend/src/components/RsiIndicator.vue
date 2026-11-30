@@ -11,11 +11,12 @@
       <button class="add-rsi" type="button" @click="addIndicator">＋ افزودن RSI</button>
     </div>
 
+    <Teleport to="body">
     <div v-if="editing" class="modal-backdrop" @pointerdown.self="cancelSettings">
       <section class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="rsi-modal-title">
         <header><div><strong id="rsi-modal-title">تنظیمات RSI</strong><small>Relative Strength Index</small></div><button class="close" type="button" @click="cancelSettings">×</button></header>
         <nav class="tabs">
-          <button v-for="tab in tabs" :key="tab.id" :class="{ active: activeTab === tab.id }" type="button" @click="activeTab.value = tab.id">{{ tab.label }}</button>
+          <button v-for="tab in tabs" :key="tab.id" :class="{ active: activeTab === tab.id }" type="button" @click="activeTab = tab.id">{{ tab.label }}</button>
         </nav>
 
         <div v-if="activeTab === 'inputs'" class="tab-content">
@@ -59,11 +60,12 @@
         <footer><button type="button" class="reset" @click="resetCurrent">Defaults</button><span></span><button type="button" class="cancel" @click="cancelSettings">Cancel</button><button type="button" class="done" @click="applySettings">OK</button></footer>
       </section>
     </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { BaselineSeries, LineSeries, LineStyle, createSeriesMarkers } from 'lightweight-charts'
 import type { IChartApi, ISeriesApi, Time, UTCTimestamp } from 'lightweight-charts'
 import type { Candle } from '../types'
@@ -130,7 +132,7 @@ function load(): Settings[] {
 const settings = reactive<Settings[]>(load())
 const instances = new Map<string, Instance>()
 const editingId = reactive<{value:string|null}>({value:null})
-const activeTab = reactive<{value:'inputs'|'style'|'visibility'}>({value:'inputs'})
+const activeTab = ref<'inputs' | 'style' | 'visibility'>('inputs')
 const editingSnapshot = reactive<{value:string}>({value:''})
 const editing = computed(() => editingId.value !== null)
 const current = computed(() => settings.find(x => x.id === editingId.value) || settings[0] || defaults(''))
@@ -148,11 +150,11 @@ function aggregate(input:Candle[],target:number,chartTf:number,gaps:boolean,wait
   return out
 }
 function calculate(candles:Candle[],length:number,src:Source):Point[] {
-  if(length<1||candles.length<=length)return[]
+  if(!Number.isInteger(length)||length<1||candles.length<=length)return[]
   const v=candles.map(c=>source(c,src)),g:number[]=[],l:number[]=[]
   for(let i=1;i<v.length;i++){const d=v[i]-v[i-1];g.push(Math.max(d,0));l.push(Math.max(-d,0))}
   let ag=g.slice(0,length).reduce((a,b)=>a+b,0)/length,al=l.slice(0,length).reduce((a,b)=>a+b,0)/length
-  const rsi=()=>al===0?100:ag===0?0:100-100/(1+ag/al)
+  const rsi=()=>ag===0&&al===0?50:al===0?100:ag===0?0:100-100/(1+ag/al)
   const out:Point[]=[{time:time(candles[length]),value:rsi()}]
   for(let i=length+1;i<candles.length;i++){const d=v[i]-v[i-1];ag=(ag*(length-1)+Math.max(d,0))/length;al=(al*(length-1)+Math.max(-d,0))/length;out.push({time:time(candles[i]),value:rsi()})}
   return out
@@ -229,9 +231,21 @@ function sync(item:Settings,chart:IChartApi){
 }
 function remove(id:string){const chart=context.chart as IChartApi|null,inst=instances.get(id);if(!chart||!inst)return;[...inst.divergenceLines,inst.rsi,inst.ma,inst.upperBand,inst.lowerBand,inst.background,inst.bbFillUpper,inst.bbFillLower,inst.overboughtGradient,inst.oversoldGradient].forEach(s=>{try{chart.removeSeries(s)}catch{}});instances.delete(id)}
 function syncAll(){const chart=context.chart as IChartApi|null;if(!chart)return;settings.forEach(item=>{if(item.enabled||instances.has(item.id))sync(item,chart)});[...instances.keys()].forEach(id=>{if(!settings.some(x=>x.id===id))remove(id)})}
-function addIndicator(){const item=defaults(crypto.randomUUID());settings.push(item);editingSnapshot.value=JSON.stringify(item);editingId.value=item.id;activeTab.value='inputs'}
+function addIndicator(){const item=defaults(crypto.randomUUID());settings.push(item);editingSnapshot.value='';editingId.value=item.id;activeTab.value='inputs'}
 function openSettings(id:string){const item=settings.find(x=>x.id===id);if(!item)return;editingSnapshot.value=JSON.stringify(item);editingId.value=id;activeTab.value='inputs'}
-function cancelSettings(){const id=editingId.value;const item=settings.find(x=>x.id===id);if(item&&editingSnapshot.value){try{Object.assign(item,JSON.parse(editingSnapshot.value) as Settings)}catch{}}editingId.value=null;editingSnapshot.value=''}
+function cancelSettings(){
+  const id=editingId.value
+  const index=settings.findIndex(item=>item.id===id)
+  const item=index>=0?settings[index]:undefined
+  if(item&&editingSnapshot.value){
+    try{Object.assign(item,JSON.parse(editingSnapshot.value) as Settings)}catch{}
+  }else if(item){
+    remove(id as string)
+    settings.splice(index,1)
+  }
+  editingId.value=null
+  editingSnapshot.value=''
+}
 function applySettings(){editingId.value=null;editingSnapshot.value=''}
 function removeIndicator(id:string){remove(id);const i=settings.findIndex(x=>x.id===id);if(i>=0)settings.splice(i,1);if(editingId.value===id)cancelSettings()}
 function resetCurrent(){if(current.value)Object.assign(current.value,defaults(current.value.id))}
