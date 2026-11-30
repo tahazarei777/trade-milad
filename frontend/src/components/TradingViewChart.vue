@@ -447,12 +447,12 @@ function initializeChart(): void {
     grid: {
       vertLines: {
         color: props.appearance.gridColor,
-        visible: props.appearance.gridVisible,
+        visible: props.grid,
       },
 
       horzLines: {
         color: props.appearance.gridColor,
-        visible: props.appearance.gridVisible,
+        visible: props.grid,
       },
     },
 
