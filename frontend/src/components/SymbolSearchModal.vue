@@ -104,8 +104,8 @@ function choose(symbol = filtered.value[index.value]) {
   emit('select', symbol)
   close()
 }
-function addToWatchlist(symbol: string) {
-  if (watchlist.addSymbol(symbol)) window.dispatchEvent(new CustomEvent('trade:watchlist-symbol-added', { detail: { symbol } }))
+async function addToWatchlist(symbol: string) {
+  if (await watchlist.addSymbol(symbol)) window.dispatchEvent(new CustomEvent('trade:watchlist-symbol-added', { detail: { symbol } }))
 }
 </script>
 

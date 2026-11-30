@@ -1,3 +1,4 @@
+export type ChartStyle = 'candles' | 'hollow' | 'line' | 'area'
 export type ChartCrosshairMode = "normal" | "magnet" | "hidden"
 export type ChartPriceScaleMode = "normal" | "logarithmic" | "percentage" | "indexedTo100"
 
@@ -18,13 +19,13 @@ export interface ChartAppearanceSettings {
 }
 
 export const DEFAULT_CHART_APPEARANCE: ChartAppearanceSettings = {
-  backgroundColor: "#10141c",
-  textColor: "#9ca8bc",
-  gridColor: "#1e2531",
+  backgroundColor: "#131722",
+  textColor: "#b2b5be",
+  gridColor: "#20242f",
   gridVisible: true,
-  upColor: "#2cb69c",
-  downColor: "#f06476",
-  crosshairColor: "#7888a5",
+  upColor: "#26a69a",
+  downColor: "#ef5350",
+  crosshairColor: "#9598a1",
   crosshairMode: "normal",
   priceScaleMode: "normal",
   rightOffset: 5,

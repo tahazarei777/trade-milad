@@ -8,6 +8,19 @@
 
 <script setup lang="ts">
 const paths = {
+  camera: 'M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+  gear: 'm10 3-.7 2.4-2 .9-2.3-.7-2 3.5 1.7 1.8v2.2L3 15l2 3.5 2.4-.7 1.9 1 .7 2.2h4l.7-2.3 2-1 2.3.8 2-3.5-1.7-1.8v-2.3L21 9l-2-3.5-2.3.8-2-.9L14 3z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  undo: 'm8 4-5 5 5 5 M4 9h10a6 6 0 0 1 0 12',
+  redo: 'm16 4 5 5-5 5 M20 9H10a6 6 0 0 0 0 12',
+  watchlist: 'M5 3h14v18l-7-4-7 4z M8 7h8 M8 10h6',
+  book: 'M3 4h18v16H3z M12 4v16 M6 8h3m-3 4h3m-3 4h3m6-8h3m-3 4h3m-3 4h3',
+  data: 'M3 4h18v16H3z M3 9h18 M9 9v11 M12 13h6 M12 16h4',
+  replay: 'm12 6-8 6 8 6z M21 6l-8 6 8 6z',
+  play: 'm7 4 13 8-13 8z',
+  pause: 'M8 4v16 M16 4v16',
+  next: 'm5 4 11 8-11 8z M19 4v16',
+  calendar: 'M3 6h18v15H3z M7 3v6m10-6v6 M3 11h18 M8 15h2m4 0h2',
+  brush: 'm9 14 9-10a2 2 0 0 1 3 3L11 17 M9 14c-5-2-3 4-7 6 5 2 10 0 9-3z',
   search: 'M20.5 20.5l-5-5 M17.5 10.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
   plus: 'M12 5v14 M5 12h14',
   minus: 'M5 12h14',
@@ -44,6 +57,7 @@ const paths = {
   unlock: 'M6 10V7a6 6 0 0 1 11.6-2 M5 10h14v11H5z M12 14v3',
   settings: 'M4 7h7m4 0h5M4 17h3m4 0h9 M11 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z M9 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
   retry: 'M20 4v6h-6 M19 9a8 8 0 1 0 0 8',
+  area: 'M3 17l6-8 5 4 7-9v16H3z',
   chart: 'M3 4v16h18 M6 15l4-5 4 2 6-7',
   plugin: 'M4 7h5a3 3 0 1 1 6 0h5v5a3 3 0 1 0 0 6v3H4z',
 } as const

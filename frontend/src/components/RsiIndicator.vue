@@ -15,10 +15,10 @@
       <section class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="rsi-modal-title">
         <header><div><strong id="rsi-modal-title">تنظیمات RSI</strong><small>Relative Strength Index</small></div><button class="close" type="button" @click="cancelSettings">×</button></header>
         <nav class="tabs">
-          <button v-for="tab in tabs" :key="tab.id" :class="{ active: activeTab === tab.id }" type="button" @click="activeTab.value = tab.id">{{ tab.label }}</button>
+          <button v-for="tab in tabs" :key="tab.id" :class="{ active: activeTab.value === tab.id }" type="button" @click="activeTab.value = tab.id">{{ tab.label }}</button>
         </nav>
 
-        <div v-if="activeTab === 'inputs'" class="tab-content">
+        <div v-if="activeTab.value === 'inputs'" class="tab-content">
           <h4>Calculation</h4>
           <label class="row"><span>Timeframe</span><select v-model="current.inputs.timeframe"><option value="chart">Chart</option><option v-for="tf in timeframeOptions" :key="tf" :value="tf" :disabled="timeframeSeconds(tf) < timeframeSeconds(timeframe)">{{ tf }}</option></select></label>
           <label class="row"><span>Gaps</span><input v-model="current.inputs.gaps" type="checkbox"></label>
@@ -34,7 +34,7 @@
           <p class="hint">برای تایم‌فریم بزرگ‌تر، کندل‌ها از تاریخچه موجود تجمیع می‌شوند. تایم‌فریم کوچک‌تر از چارت قابل بازسازی نیست.</p>
         </div>
 
-        <div v-else-if="activeTab === 'style'" class="tab-content">
+        <div v-else-if="activeTab.value === 'style'" class="tab-content">
           <h4>Plots</h4>
           <div class="style-row"><label><input v-model="current.style.showRsi" type="checkbox"> RSI</label><input v-model="current.style.rsiColor" type="color"><select v-model.number="current.style.rsiWidth"><option :value="1">1 px</option><option :value="2">2 px</option><option :value="3">3 px</option><option :value="4">4 px</option></select><select v-model="current.style.rsiLineStyle"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select><input v-model.number="current.style.rsiOpacity" type="range" min="0" max="100" aria-label="RSI opacity"></div>
           <div class="style-row"><label><input v-model="current.style.showMa" type="checkbox" :disabled="current.inputs.maType === 'none'"> RSI-based MA</label><input v-model="current.style.maColor" type="color"><select v-model.number="current.style.maWidth"><option :value="1">1 px</option><option :value="2">2 px</option><option :value="3">3 px</option><option :value="4">4 px</option></select><select v-model="current.style.maLineStyle"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select><input v-model.number="current.style.maOpacity" type="range" min="0" max="100" aria-label="MA opacity"></div>
@@ -63,11 +63,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, watch } from 'vue'
 import { BaselineSeries, LineSeries, LineStyle, createSeriesMarkers } from 'lightweight-charts'
 import type { IChartApi, ISeriesApi, Time, UTCTimestamp } from 'lightweight-charts'
 import type { Candle } from '../types'
-import { getCachedChartSettings, saveChartSettings, syncChartSettings } from '../services/chart-settings.service'
+import { autosaveChartSettings, databaseSetting } from '../services/chart-settings.service'
 import { useChartContextStore } from '../stores/chart_context_store'
 
 type Source = 'open' | 'high' | 'low' | 'close' | 'hl2' | 'hlc3' | 'ohlc4' | 'hlcc4' | 'volume'
@@ -84,7 +84,6 @@ type Line = ISeriesApi<'Line'>
 type Instance = { rsi: Line; ma: Line; upperBand: Line; lowerBand: Line; background: ISeriesApi<'Baseline'>; bbFillUpper: ISeriesApi<'Baseline'>; bbFillLower: ISeriesApi<'Baseline'>; overboughtGradient: ISeriesApi<'Baseline'>; oversoldGradient: ISeriesApi<'Baseline'>; levels: Array<ReturnType<Line['createPriceLine']>>; markers: ReturnType<typeof createSeriesMarkers<Time>>; divergenceLines: Line[]; pane: number }
 const props = defineProps<{ candles: Candle[]; revision: number; timeframe: string }>()
 const context = useChartContextStore()
-const key = 'trade-milad-rsi-indicators-v2'
 const timeframeOptions = ['1s','5s','15s','30s','1m','3m','5m','15m','30m','45m','1h','2h','3h','4h','D','W','M']
 const sources: Source[] = ['close','open','high','low','hl2','hlc3','ohlc4','hlcc4','volume']
 const maTypes = [{value:'none',label:'None'},{value:'sma',label:'SMA'},{value:'sma-bb',label:'SMA + Bollinger Bands'},{value:'ema',label:'EMA'},{value:'rma',label:'SMMA (RMA)'},{value:'wma',label:'WMA'},{value:'vwma',label:'VWMA'}] as const
@@ -97,35 +96,18 @@ function defaults(id: string): Settings {
     visibility:{seconds:true,minutes:true,hours:true,days:true,weeks:true,months:true,ranges:true} }
 }
 function load(): Settings[] {
-  try {
-    const saved = JSON.parse(localStorage.getItem(key) || '[]') as Settings[]
-    if (Array.isArray(saved) && saved.length) {
-      return saved.map(item => {
-        const base = defaults(item.id || crypto.randomUUID())
-        return {
-          ...base,
-          ...item,
-          inputs: { ...base.inputs, ...item.inputs },
-          style: { ...base.style, ...item.style },
-          visibility: { ...base.visibility, ...item.visibility },
-        }
-      })
+  const saved = databaseSetting<{ items: Settings[] }>('indicators:rsi')?.items
+  if (!Array.isArray(saved)) return []
+  return saved.map(item => {
+    const base = defaults(item.id || crypto.randomUUID())
+    return {
+      ...base,
+      ...item,
+      inputs: { ...base.inputs, ...item.inputs },
+      style: { ...base.style, ...item.style },
+      visibility: { ...base.visibility, ...item.visibility },
     }
-
-    // Migrate the former compact toolbar's RSI settings without losing user choices.
-    const legacy = JSON.parse(localStorage.getItem('trade-milad-indicator-settings') || 'null') as {
-      rsi?: { enabled?: boolean; period?: number; overbought?: number; oversold?: number }
-    } | null
-    if (!legacy?.rsi?.enabled) return []
-
-    const item = defaults(crypto.randomUUID())
-    item.inputs.length = Math.max(2, Math.min(5000, Number(legacy.rsi.period) || 14))
-    item.style.upperValue = Math.max(50, Math.min(100, Number(legacy.rsi.overbought) || 70))
-    item.style.lowerValue = Math.max(0, Math.min(50, Number(legacy.rsi.oversold) || 30))
-    return [item]
-  } catch {
-    return []
-  }
+  })
 }
 const settings = reactive<Settings[]>(load())
 const instances = new Map<string, Instance>()
@@ -235,28 +217,10 @@ function cancelSettings(){const id=editingId.value;const item=settings.find(x=>x
 function applySettings(){editingId.value=null;editingSnapshot.value=''}
 function removeIndicator(id:string){remove(id);const i=settings.findIndex(x=>x.id===id);if(i>=0)settings.splice(i,1);if(editingId.value===id)cancelSettings()}
 function resetCurrent(){if(current.value)Object.assign(current.value,defaults(current.value.id))}
-watch(()=>[props.candles,props.revision,props.timeframe,context.chart,JSON.stringify(settings)],()=>{localStorage.setItem(key,JSON.stringify(settings));syncAll()},{immediate:true,flush:'post'})
+watch(()=>[props.candles,props.revision,props.timeframe,context.chart,JSON.stringify(settings)],syncAll,{immediate:true,flush:'post'})
 watch(() => JSON.stringify(settings), () => {
-  void saveChartSettings('indicators:rsi', JSON.parse(JSON.stringify(settings)) as Settings[])
-    .catch(error => console.warn('[settings] RSI sync queued for retry', error))
+  autosaveChartSettings('indicators:rsi', { items: settings })
 }, { flush: 'post' })
-onMounted(async () => {
-  try {
-    await syncChartSettings((settingKey, document) => {
-      if (settingKey !== 'indicators:rsi' || !Array.isArray(document.settings)) return
-      const restored = (document.settings as Settings[]).map(item => {
-        const base = defaults(item.id || crypto.randomUUID())
-        return { ...base, ...item, inputs: { ...base.inputs, ...item.inputs }, style: { ...base.style, ...item.style }, visibility: { ...base.visibility, ...item.visibility } }
-      })
-      settings.splice(0, settings.length, ...restored)
-    })
-    if (!getCachedChartSettings<Settings[]>('indicators:rsi')) {
-      await saveChartSettings('indicators:rsi', JSON.parse(JSON.stringify(settings)) as Settings[])
-    }
-  } catch (error) {
-    console.warn('[settings] RSI remote settings unavailable; local settings remain active', error)
-  }
-})
 watch(()=>context.chart,chart=>{if(chart){instances.clear();syncAll()}},{flush:'post'})
 onBeforeUnmount(()=>[...instances.keys()].forEach(remove))
 </script>

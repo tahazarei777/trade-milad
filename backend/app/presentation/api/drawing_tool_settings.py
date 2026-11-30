@@ -6,9 +6,7 @@ from django.db import transaction
 from fastapi import APIRouter, HTTPException, Path
 
 from app.domain.entities.drawing import normalize_json_object
-from app.infrastructure.persistence.django_app.models.drawing_tool_setting import (
-    DrawingToolSetting,
-)
+from app.infrastructure.persistence.django_app.models.chart_setting import ChartSetting
 from app.presentation.schemas.drawing_tool_setting import (
     DrawingToolSettingResponse,
     DrawingToolSettingUpdateRequest,
@@ -22,29 +20,30 @@ router = APIRouter(
 
 TOOL_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 MAX_SETTINGS_BYTES = 64 * 1024
+KEY_PREFIX = "drawing-tools:"
 
 
 def _list_settings_sync() -> list[dict[str, Any]]:
     return [
         {
-            "tool_id": item.tool_id,
+            "tool_id": item.setting_key[len(KEY_PREFIX):],
             "settings": item.settings,
             "updated_at": item.updated_at,
         }
-        for item in DrawingToolSetting.objects.all().order_by("tool_id")
+        for item in ChartSetting.objects.filter(setting_key__startswith=KEY_PREFIX).order_by("setting_key")
     ]
 
 
 @sync_to_async(thread_sensitive=True)
 def _upsert_setting_sync(tool_id: str, settings: dict[str, Any]) -> dict[str, Any]:
     with transaction.atomic():
-        item, _ = DrawingToolSetting.objects.update_or_create(
-            tool_id=tool_id,
+        item, _ = ChartSetting.objects.update_or_create(
+            setting_key=KEY_PREFIX + tool_id,
             defaults={"settings": settings},
         )
 
     return {
-        "tool_id": item.tool_id,
+        "tool_id": item.setting_key[len(KEY_PREFIX):],
         "settings": item.settings,
         "updated_at": item.updated_at,
     }

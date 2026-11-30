@@ -694,6 +694,8 @@ export class DrawingEngineHost {
         keepDrawing: this.keepDrawing,
         magnet: this.magnet,
         treeOpen: this.objectTreeOpen,
+        canUndo: this.historyIndex > 0,
+        canRedo: this.historyIndex >= 0 && this.historyIndex < this.history.length - 1,
       },
     }))
   }
@@ -861,6 +863,7 @@ export class DrawingEngineHost {
 
     if (this.history.length > 100) this.history.shift()
     this.historyIndex = this.history.length - 1
+    this.emitControlsState()
   }
 
   private restoreHistory(targetIndex: number): void {
@@ -877,6 +880,7 @@ export class DrawingEngineHost {
         this.manager.add(drawing as any)
       }
       this.historyIndex = targetIndex
+      this.emitControlsState()
     } finally {
       this.suppressHistory = false
     }

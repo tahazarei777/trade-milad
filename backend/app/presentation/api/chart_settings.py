@@ -3,7 +3,9 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 from django.db import transaction
-from fastapi import APIRouter, HTTPException, Path
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from fastapi import APIRouter, Header, HTTPException, Path
 
 from app.domain.entities.drawing import normalize_json_object
 from app.infrastructure.persistence.django_app.models.chart_setting import ChartSetting
@@ -43,14 +45,33 @@ def _upsert_setting_sync(
     setting_key: str,
     schema_version: int,
     settings: dict[str, Any],
+    if_match: str | None,
+    if_none_match: str | None,
 ) -> dict[str, Any]:
+    fields = {"schema_version": schema_version, "settings": settings}
+    if if_none_match == "*":
+        item, created = ChartSetting.objects.get_or_create(setting_key=setting_key, defaults=fields)
+        if not created:
+            raise HTTPException(status_code=412, detail="Setting already exists")
+        return _serialize(item)
+    if if_match is not None:
+        try:
+            version = parse_datetime(if_match.strip('"'))
+        except ValueError:
+            version = None
+        if version is None or version.tzinfo is None:
+            raise HTTPException(status_code=400, detail="Invalid setting revision")
+        with transaction.atomic():
+            updated = ChartSetting.objects.filter(setting_key=setting_key, updated_at=version).update(
+                **fields, updated_at=timezone.now(),
+            )
+            if not updated:
+                raise HTTPException(status_code=412, detail="Setting has changed")
+            return _serialize(ChartSetting.objects.get(setting_key=setting_key))
     with transaction.atomic():
         item, _ = ChartSetting.objects.update_or_create(
             setting_key=setting_key,
-            defaults={
-                "schema_version": schema_version,
-                "settings": settings,
-            },
+            defaults=fields,
         )
     return _serialize(item)
 
@@ -77,6 +98,8 @@ async def get_chart_setting(
 @router.put("/{setting_key}", response_model=ChartSettingResponse)
 async def update_chart_setting(
     payload: ChartSettingUpdateRequest,
+    if_match: str | None = Header(default=None),
+    if_none_match: str | None = Header(default=None),
     setting_key: str = Path(..., min_length=1, max_length=128),
 ):
     key = setting_key.strip().lower()
@@ -91,5 +114,5 @@ async def update_chart_setting(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    row = await _upsert_setting_sync(key, payload.schema_version, settings)
+    row = await _upsert_setting_sync(key, payload.schema_version, settings, if_match, if_none_match)
     return ChartSettingResponse(**row)

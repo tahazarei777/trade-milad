@@ -23,7 +23,7 @@
           <button v-for="tab in tabs" :key="tab.id" :class="{ active: activeTab.value === tab.id }" type="button" @click="activeTab.value = tab.id">{{ tab.label }}</button>
         </nav>
 
-        <div v-if="activeTab === 'inputs'" class="tab-content">
+        <div v-if="activeTab.value === 'inputs'" class="tab-content">
           <h4>Moving Average Inputs</h4>
           <section v-for="(line, index) in current.inputs.lines" :key="index" class="line-input">
             <h5><i :style="{ background: current.style.lines[index].color }"></i> SMA {{ index + 1 }}</h5>
@@ -33,7 +33,7 @@
           <p class="hint">هر سه میانگین مستقل محاسبه می‌شوند؛ طول و منبع قیمت هر خط را جداگانه تغییر بده.</p>
         </div>
 
-        <div v-else-if="activeTab === 'style'" class="tab-content">
+        <div v-else-if="activeTab.value === 'style'" class="tab-content">
           <h4>Plots</h4>
           <section v-for="(line, index) in current.style.lines" :key="index" class="line-style">
             <div class="line-style-head">
@@ -75,11 +75,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, watch } from 'vue'
 import { LineSeries, LineStyle } from 'lightweight-charts'
 import type { IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts'
 import type { Candle } from '../types'
-import { getCachedChartSettings, saveChartSettings, syncChartSettings } from '../services/chart-settings.service'
+import { autosaveChartSettings, databaseSetting } from '../services/chart-settings.service'
 import { useChartContextStore } from '../stores/chart_context_store'
 
 type Source = 'open' | 'high' | 'low' | 'close' | 'hl2' | 'hlc3' | 'ohlc4' | 'hlcc4' | 'volume'
@@ -99,7 +99,6 @@ type Point = { time: UTCTimestamp; value: number }
 
 const props = defineProps<{ candles: Candle[]; revision: number; timeframe: string }>()
 const context = useChartContextStore()
-const storageKey = 'trade-milad-triple-sma-v1'
 const sources: Source[] = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4', 'hlcc4', 'volume']
 const tabs = [{ id: 'inputs', label: 'Inputs' }, { id: 'style', label: 'Style' }, { id: 'visibility', label: 'Visibility' }] as const
 const visibilityOptions: Array<{ key: VisibilityKey; label: string }> = [
@@ -130,49 +129,25 @@ function defaults(id: string): Settings {
 }
 
 function loadSettings(): Settings[] {
-  try {
-    const stored = JSON.parse(localStorage.getItem(storageKey) || '[]') as Settings[]
-    if (Array.isArray(stored) && stored.length) {
-      return stored.map(item => {
-        const base = defaults(item.id || crypto.randomUUID())
-        return {
-          ...base,
-          ...item,
-          inputs: {
-            lines: base.inputs.lines.map((line, index) => ({ ...line, ...(item.inputs?.lines?.[index] || {}) })) as Settings['inputs']['lines'],
-          },
-          style: {
-            ...base.style,
-            ...item.style,
-            lines: base.style.lines.map((line, index) => ({ ...line, ...(item.style?.lines?.[index] || {}) })) as Settings['style']['lines'],
-          },
-          visibility: { ...base.visibility, ...item.visibility },
-        }
-      })
+  const stored = databaseSetting<{ items: Settings[] }>('indicators:triple-sma')?.items
+  if (!Array.isArray(stored)) return []
+  return stored.map(item => {
+    const base = defaults(item.id || crypto.randomUUID())
+    return {
+      ...base,
+      ...item,
+      inputs: {
+        lines: base.inputs.lines.map((line, index) => ({ ...line, ...(item.inputs?.lines?.[index] || {}) })) as Settings['inputs']['lines'],
+      },
+      style: {
+        ...base.style,
+        ...item.style,
+        lines: base.style.lines.map((line, index) => ({ ...line, ...(item.style?.lines?.[index] || {}) })) as Settings['style']['lines'],
+      },
+      visibility: { ...base.visibility, ...item.visibility },
     }
-
-    // Migrate the former compact toolbar's three SMA lines into one editable instance.
-    const legacy = JSON.parse(localStorage.getItem('trade-milad-indicator-settings') || 'null') as {
-      sma?: Array<{ enabled?: boolean; period?: number; color?: string }>
-    } | null
-    if (!legacy?.sma?.some(line => line.enabled)) return []
-
-    const item = defaults(crypto.randomUUID())
-    item.inputs.lines = item.inputs.lines.map((line, index) => ({
-      ...line,
-      length: Math.max(1, Math.min(5000, Number(legacy.sma?.[index]?.period) || line.length)),
-    })) as Settings['inputs']['lines']
-    item.style.lines = item.style.lines.map((line, index) => ({
-      ...line,
-      visible: Boolean(legacy.sma?.[index]?.enabled),
-      color: legacy.sma?.[index]?.color || line.color,
-    })) as Settings['style']['lines']
-    return [item]
-  } catch {
-    return []
-  }
+  })
 }
-
 const settings = reactive<Settings[]>(loadSettings())
 const instances = new Map<string, Instance>()
 const editingId = reactive<{ value: string | null }>({ value: null })
@@ -343,39 +318,12 @@ function removeIndicator(id: string): void {
 }
 watch(
   () => [props.candles, props.revision, props.timeframe, context.chart, JSON.stringify(settings)] as const,
-  () => {
-    localStorage.setItem(storageKey, JSON.stringify(settings))
-    syncAll()
-  },
+  syncAll,
   { immediate: true, flush: 'post' },
 )
 watch(() => JSON.stringify(settings), () => {
-  void saveChartSettings('indicators:triple-sma', JSON.parse(JSON.stringify(settings)) as Settings[])
-    .catch(error => console.warn('[settings] Triple SMA sync queued for retry', error))
+  autosaveChartSettings('indicators:triple-sma', { items: settings })
 }, { flush: 'post' })
-onMounted(async () => {
-  try {
-    await syncChartSettings((settingKey, document) => {
-      if (settingKey !== 'indicators:triple-sma' || !Array.isArray(document.settings)) return
-      const restored = (document.settings as Settings[]).map(item => {
-        const base = defaults(item.id || crypto.randomUUID())
-        return {
-          ...base,
-          ...item,
-          inputs: { lines: base.inputs.lines.map((line, index) => ({ ...line, ...(item.inputs?.lines?.[index] || {}) })) as Settings['inputs']['lines'] },
-          style: { ...base.style, ...item.style, lines: base.style.lines.map((line, index) => ({ ...line, ...(item.style?.lines?.[index] || {}) })) as Settings['style']['lines'] },
-          visibility: { ...base.visibility, ...item.visibility },
-        }
-      })
-      settings.splice(0, settings.length, ...restored)
-    })
-    if (!getCachedChartSettings<Settings[]>('indicators:triple-sma')) {
-      await saveChartSettings('indicators:triple-sma', JSON.parse(JSON.stringify(settings)) as Settings[])
-    }
-  } catch (error) {
-    console.warn('[settings] Triple SMA remote settings unavailable; local settings remain active', error)
-  }
-})
 onBeforeUnmount(() => {
   for (const id of [...instances.keys()]) removeSeries(id)
 })

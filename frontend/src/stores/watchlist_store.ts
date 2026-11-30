@@ -1,121 +1,58 @@
-
 import { defineStore } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
+import { databaseSetting, refreshSetting, updateSetting } from '../services/chart-settings.service'
 
-const STORAGE_KEY = 'trade-milad:watchlist:v1'
+export const WATCHLIST_KEY = 'workspace:watchlist'
 
-function normalizeSymbol(symbol: string): string {
-  return symbol.trim().toUpperCase()
-}
-
-function normalizeSymbols(value: unknown): string[] {
+export function normalizeSymbols(value: unknown): string[] {
   if (!Array.isArray(value)) return []
-
-  return [
-    ...new Set(
-      value
-        .filter((item): item is string => typeof item === 'string')
-        .map(normalizeSymbol)
-        .filter(Boolean),
-    ),
-  ]
-}
-
-function readStorage(): string[] {
-  if (typeof window === 'undefined') return []
-
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    return raw ? normalizeSymbols(JSON.parse(raw)) : []
-  } catch (error) {
-    console.error('[Watchlist] Read failed:', error)
-    return []
-  }
+  return [...new Set(value.filter((item): item is string => typeof item === 'string')
+    .map(item => item.trim().toUpperCase()).filter(Boolean))]
 }
 
 export const useWatchlistStore = defineStore('watchlist', () => {
-  const symbols = ref<string[]>(readStorage())
-
+  const readSymbols = () => normalizeSymbols(databaseSetting<{ symbols: string[] }>(WATCHLIST_KEY)?.symbols)
+  const symbols = ref(readSymbols())
   const count = computed(() => symbols.value.length)
+  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('trade:watchlist') : null
 
-  function hasSymbol(symbol: string): boolean {
-    return symbols.value.includes(normalizeSymbol(symbol))
-  }
-
-  function persist(): void {
-    if (typeof window === 'undefined') return
-
+  async function refresh() {
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(symbols.value),
-      )
-    } catch (error) {
-      console.error('[Watchlist] Save failed:', error)
-    }
+      await refreshSetting(WATCHLIST_KEY)
+      symbols.value = readSymbols()
+    } catch { /* Keep the last confirmed list until the next refresh. */ }
   }
+  if (channel) channel.onmessage = refresh
+  window.addEventListener('focus', refresh)
 
-  function addSymbol(symbol: string): boolean {
-    const normalized = normalizeSymbol(symbol)
+  function hasSymbol(symbol: string) { return symbols.value.includes(symbol.trim().toUpperCase()) }
 
-    if (!normalized || hasSymbol(normalized)) {
+  async function edit(change: (previous: string[]) => string[]) {
+    try {
+      const result = await updateSetting(WATCHLIST_KEY, current => ({
+        symbols: change(normalizeSymbols(current?.symbols)),
+      }))
+      symbols.value = normalizeSymbols(result.symbols)
+      channel?.postMessage('updated')
+      return true
+    } catch {
+      window.dispatchEvent(new CustomEvent('trade:plugin-notification', { detail: {
+        title: 'واچ‌لیست', message: 'ذخیره در پایگاه داده ناموفق بود. دوباره تلاش کنید.', level: 'error',
+      } }))
       return false
     }
-
-    symbols.value = [...symbols.value, normalized]
-    return true
   }
 
-  function removeSymbol(symbol: string): void {
-    const normalized = normalizeSymbol(symbol)
-
-    symbols.value = symbols.value.filter(
-      item => item !== normalized,
-    )
+  async function addSymbol(symbol: string) {
+    const value = symbol.trim().toUpperCase()
+    if (!value || hasSymbol(value)) return false
+    return edit(previous => [...new Set([...previous, value])])
   }
 
-  function clearWatchlist(): void {
-    symbols.value = []
+  function removeSymbol(symbol: string) {
+    return edit(previous => previous.filter(item => item !== symbol.trim().toUpperCase()))
   }
+  function clearWatchlist() { return edit(() => []) }
 
-  // Automatically persist every change.
-  watch(
-    symbols,
-    persist,
-    { deep: true },
-  )
-
-  // Synchronize other tabs.
-  if (typeof window !== 'undefined') {
-    window.addEventListener('storage', event => {
-      if (
-        event.key !== STORAGE_KEY &&
-        event.key !== null
-      ) {
-        return
-      }
-
-      if (event.newValue === null) {
-        symbols.value = []
-        return
-      }
-
-      try {
-        symbols.value = normalizeSymbols(
-          JSON.parse(event.newValue),
-        )
-      } catch {
-        symbols.value = []
-      }
-    })
-  }
-
-  return {
-    symbols,
-    count,
-    hasSymbol,
-    addSymbol,
-    removeSymbol,
-    clearWatchlist,
-  }
+  return { symbols, count, hasSymbol, addSymbol, removeSymbol, clearWatchlist }
 })

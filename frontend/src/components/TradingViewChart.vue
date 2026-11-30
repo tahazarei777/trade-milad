@@ -23,6 +23,7 @@ import type {
 } from 'lightweight-charts'
 
 import {
+  AreaSeries,
   CandlestickSeries,
   ColorType,
   createChart,
@@ -33,16 +34,15 @@ import {
 } from 'lightweight-charts'
 
 import type { Candle } from '../types'
-import type { ChartAppearanceSettings } from '../types/chart-settings'
+import type { ChartAppearanceSettings, ChartStyle } from '../types/chart-settings'
 
 import {
   attachPriceScaleControl,
 } from '../chart/interactions/priceScaleControl.ts'
 
 interface Props {
-  grid: boolean
   volume: boolean
-  hollow: boolean
+  chartStyle: ChartStyle
   freePan: boolean
   marketKey: string
   candles: Candle[]
@@ -76,6 +76,7 @@ let chart: IChartApi | null = null
 let series: ISeriesApi<'Candlestick'> | null = null
 
 let volumeSeries: ISeriesApi<'Histogram'> | null = null
+let closeSeries: ISeriesApi<'Area'> | null = null
 
 let resizeObserver: ResizeObserver | null = null
 
@@ -126,18 +127,53 @@ function toVolumeBar(candle: Candle) {
   return {
     time: candleTime(candle),
     value: candle.volume,
-    color: candle.close >= candle.open ? '#26685f' : '#814653',
+    color: (candle.close >= candle.open ? props.appearance.upColor : props.appearance.downColor) + '70',
   }
 }
 
 function setSeriesData(candles: Candle[]) {
   series?.setData(candles.map(toChartCandle))
   volumeSeries?.setData(candles.map(toVolumeBar))
+  closeSeries?.setData(candles.map(toClosePoint))
+}
+
+function toClosePoint(candle: Candle) { return { time: candleTime(candle), value: candle.close } }
+
+function applyChartStyle() {
+  if (!chart || !series) return
+  const { upColor, downColor } = props.appearance
+  const isCloseChart = props.chartStyle === 'line' || props.chartStyle === 'area'
+  // Keep the OHLC series attached so drawings and crosshair inspection survive style changes.
+  series.applyOptions({
+    upColor: isCloseChart || props.chartStyle === 'hollow' ? 'transparent' : upColor,
+    downColor: isCloseChart ? 'transparent' : downColor,
+    borderVisible: props.chartStyle === 'hollow', borderUpColor: upColor, borderDownColor: downColor,
+    wickVisible: !isCloseChart, wickUpColor: upColor, wickDownColor: downColor,
+    autoscaleInfoProvider: isCloseChart ? () => null : null,
+  })
+  if (isCloseChart) {
+    const options = {
+      lineColor: '#528bff', lineWidth: 2 as const,
+      topColor: props.chartStyle === 'area' ? 'rgba(41,98,255,.42)' : 'transparent',
+      bottomColor: 'transparent', priceLineVisible: false, lastValueVisible: false,
+      priceFormat: series.options().priceFormat,
+    }
+    if (closeSeries) closeSeries.applyOptions(options)
+    else {
+      closeSeries = chart.addSeries(AreaSeries, options)
+      closeSeries.setData(props.candles.map(toClosePoint))
+      closeSeries.setSeriesOrder(0)
+    }
+  } else if (closeSeries) {
+    chart.removeSeries(closeSeries)
+    closeSeries = null
+  }
 }
 
 function updateBar(candle: Candle) {
   series?.update(toChartCandle(candle))
   volumeSeries?.update(toVolumeBar(candle))
+  closeSeries?.update(toClosePoint(candle))
 }
 
 function isSameCandle(
@@ -343,6 +379,7 @@ function renderCandles(nextCandles: Candle[]): void {
     const close = nextCandles[nextCandles.length - 1].close
     const precision = close > 0 && close < 1 ? Math.min(12, 4 - Math.floor(Math.log10(close))) : 2
     series.applyOptions({ priceFormat: { type: 'price', precision, minMove: 10 ** -precision } })
+    closeSeries?.applyOptions({ priceFormat: series.options().priceFormat })
     setInitialVisibleRange(nextCandles.length)
 
     needsInitialRange = false
@@ -441,7 +478,7 @@ function initializeChart(): void {
 
       textColor: props.appearance.textColor,
       fontFamily: 'Roboto, Segoe UI, sans-serif',
-      fontSize: 11,
+      fontSize: 12,
     },
 
     grid: {
@@ -458,12 +495,12 @@ function initializeChart(): void {
 
     crosshair: {
       mode: crosshairMode(props.appearance.crosshairMode),
-      vertLine: { color: props.appearance.crosshairColor, labelBackgroundColor: '#35415a', visible: props.appearance.crosshairMode !== 'hidden' },
-      horzLine: { color: props.appearance.crosshairColor, labelBackgroundColor: '#35415a', visible: props.appearance.crosshairMode !== 'hidden' },
+      vertLine: { color: props.appearance.crosshairColor, labelBackgroundColor: '#434651', visible: props.appearance.crosshairMode !== 'hidden' },
+      horzLine: { color: props.appearance.crosshairColor, labelBackgroundColor: '#434651', visible: props.appearance.crosshairMode !== 'hidden' },
     },
 
     rightPriceScale: {
-      borderColor: '#2a3140',
+      borderColor: '#2a2e39',
       autoScale: true,
       mode: priceScaleMode(props.appearance.priceScaleMode),
       scaleMargins: {
@@ -473,7 +510,7 @@ function initializeChart(): void {
     },
 
     timeScale: {
-      borderColor: '#2a3140',
+      borderColor: '#2a2e39',
       timeVisible: props.appearance.timeVisible,
       secondsVisible: props.appearance.secondsVisible,
       rightOffset: props.appearance.rightOffset,
@@ -508,14 +545,6 @@ function initializeChart(): void {
   series = chart.addSeries(
     CandlestickSeries,
     {
-      upColor: props.hollow ? 'transparent' : props.appearance.upColor,
-      downColor: props.appearance.downColor,
-      borderVisible: props.hollow,
-      borderUpColor: props.appearance.upColor,
-      borderDownColor: props.appearance.downColor,
-      wickUpColor: props.appearance.upColor,
-      wickDownColor: props.appearance.downColor,
-
       lastValueVisible: false,
       priceLineVisible: false,
     },
@@ -525,6 +554,7 @@ function initializeChart(): void {
     priceScaleId: 'volume', priceFormat: { type: 'volume' },
     lastValueVisible: false, priceLineVisible: false, visible: props.volume,
   })
+  applyChartStyle()
   volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.83, bottom: 0 } })
   chart.subscribeCrosshairMove(inspectCandle)
   chart.timeScale().subscribeVisibleLogicalRangeChange(
@@ -583,21 +613,64 @@ watch(() => props.volume, visible => {
   volumeSeries?.applyOptions({ visible })
   series?.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: visible ? 0.24 : 0.08 } })
 })
-watch(() => props.grid, visible => chart?.applyOptions({ grid: { vertLines: { visible }, horzLines: { visible } } }))
-watch(() => props.hollow, hollow => series?.applyOptions({ upColor: hollow ? 'transparent' : props.appearance.upColor, borderVisible: hollow }))
-watch(() => props.appearance, appearance => {
+watch(() => props.chartStyle, applyChartStyle)
+watch(() => ({ ...props.appearance }), (appearance, previous) => {
   chart?.applyOptions({
     layout: { background: { type: ColorType.Solid, color: appearance.backgroundColor }, textColor: appearance.textColor },
     grid: { vertLines: { color: appearance.gridColor, visible: appearance.gridVisible }, horzLines: { color: appearance.gridColor, visible: appearance.gridVisible } },
     crosshair: { mode: crosshairMode(appearance.crosshairMode), vertLine: { color: appearance.crosshairColor, visible: appearance.crosshairMode !== 'hidden' }, horzLine: { color: appearance.crosshairColor, visible: appearance.crosshairMode !== 'hidden' } },
-    timeScale: { rightOffset: appearance.rightOffset, barSpacing: appearance.barSpacing, timeVisible: appearance.timeVisible, secondsVisible: appearance.secondsVisible },
+    timeScale: {
+      ...(previous.rightOffset !== appearance.rightOffset && { rightOffset: appearance.rightOffset }),
+      ...(previous.barSpacing !== appearance.barSpacing && { barSpacing: appearance.barSpacing }),
+      timeVisible: appearance.timeVisible, secondsVisible: appearance.secondsVisible,
+    },
   })
   chart?.priceScale('right').applyOptions({ mode: priceScaleMode(appearance.priceScaleMode) })
-  series?.applyOptions({ upColor: props.hollow ? 'transparent' : appearance.upColor, downColor: appearance.downColor, borderUpColor: appearance.upColor, borderDownColor: appearance.downColor, wickUpColor: appearance.upColor, wickDownColor: appearance.downColor })
+  if (previous.upColor !== appearance.upColor || previous.downColor !== appearance.downColor) {
+    applyChartStyle()
+    volumeSeries?.setData(props.candles.map(toVolumeBar))
+  }
   updateLivePriceLine()
-}, { deep: true })
+})
+
+function showPeriod(from: number, to: number) {
+  const first = props.candles[0]
+  if (!chart || !first) return
+  const start = Math.max(first.time, from)
+  if (start >= to) return setInitialVisibleRange(props.candles.length)
+  chart.timeScale().setVisibleRange({ from: start as UTCTimestamp, to: to as UTCTimestamp })
+}
+
+function downloadSnapshot(name: string, heatmap?: HTMLCanvasElement | null) {
+  if (!chart) return
+  const canvas = chart.takeScreenshot(true)
+  const context = canvas.getContext('2d')
+  if (context && chartEl.value) {
+    const ratio = canvas.width / chartEl.value.clientWidth
+    if (heatmap) context.drawImage(heatmap, 0, 0, canvas.width, canvas.height)
+    context.save()
+    context.scale(ratio, ratio)
+    context.font = '500 14px Roboto, Segoe UI, sans-serif'
+    context.fillStyle = props.appearance.textColor
+    context.fillText(name.replace(/-/g, ' · '), 12, 24)
+    if (heatmap) context.fillText('Data by Blockmetric', 12, 44)
+    context.restore()
+  }
+  canvas.toBlob(blob => {
+    if (!blob) return
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.download = name + '.png'
+    link.href = url
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }, 'image/png')
+}
 
 defineExpose({
+  downloadSnapshot,
+  followReplay: () => chart?.timeScale().scrollToPosition(props.appearance.rightOffset, false),
+  showPeriod,
   resetView,
   scrollToLatest,
   zoom,
@@ -670,6 +743,7 @@ onBeforeUnmount(() => {
   resizeObserver = null
   chart = null
   volumeSeries = null
+  closeSeries = null
   series = null
   livePriceLine = null
 

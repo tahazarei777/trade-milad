@@ -1,17 +1,20 @@
 :root {
   color-scheme: dark;
-  --tv-bg-primary: #10141c;
-  --tv-bg-secondary: #181d27;
-  --tv-bg-hover: #242b38;
-  --tv-border-color: #2a3140;
-  --tv-text-primary: #e1e5ee;
-  --tv-text-secondary: #9aa5b7;
-  --tv-accent: #7098ff;
-  --tv-selected: #233454;
-  --tv-up-color: #2cb69c;
-  --tv-down-color: #f06476;
-  --tv-surface: #1b212c;
-  --tv-hairline: #252c39;
+  --tv-bg-primary: #131722;
+  --tv-bg-secondary: #131722;
+  --tv-bg-hover: #2a2e39;
+  --tv-border-color: #363a45;
+  --tv-text-primary: #d1d4dc;
+  --tv-text-secondary: #9598a1;
+  --tv-accent: #6695ff;
+  --tv-selected: #1d304e;
+  --tv-up-color: #26a69a;
+  --tv-down-color: #ef5350;
+  --tv-surface: #1e222d;
+  --tv-hairline: #2a2e39;
+  --tv-separator: #090b10;
+  --tv-rail-width: 50px;
+  --tv-header-height: 46px;
   font: 14px/1.5 Roboto, "Segoe UI", Tahoma, sans-serif;
   background: var(--tv-bg-primary);
   color: var(--tv-text-primary);
@@ -46,3 +49,4 @@ button svg { flex: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+.startup-status { display: grid; height: 100%; place-items: center; color: var(--tv-text-secondary); }

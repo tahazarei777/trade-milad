@@ -37,3 +37,8 @@ export function formatChange(value: number | null): string {
 export function changeSince(open: number | undefined, last: number | null | undefined): number | null {
   return open && last != null ? (last / open - 1) * 100 : null
 }
+
+export function formatDelta(value: number | null): string {
+  if (value == null || !Number.isFinite(value)) return '—'
+  return (value > 0 ? '+' : '') + formatPrice(value)
+}

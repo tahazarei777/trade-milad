@@ -1,156 +1,110 @@
-/**
- * Shared persistence layer for chart, indicator, drawing and workspace settings.
- *
- * The browser cache keeps the chart usable offline. Server writes are queued
- * and retried on the next sync; each domain owns a stable, versioned key.
- */
+import { ref, shallowReactive } from 'vue'
 
-export interface ChartSettingsDocument<T = unknown> {
-  schemaVersion: number
-  settings: T
-}
-
+type Settings = Record<string, unknown>
 interface ServerRow {
   setting_key: string
   schema_version: number
-  settings: unknown
+  settings: Settings
+  updated_at: string
 }
 
-const API = "/api/chart-settings"
-const CACHE_PREFIX = "trade:settings:v2:"
-const PENDING_KEY = "trade:settings:v2:pending"
+const API = '/api/chart-settings'
+const rows = new Map<string, ServerRow>()
+const writes = new Map<string, Promise<unknown>>()
+const failedWrites = shallowReactive(new Map<string, Settings>())
+export const settingsLoadError = ref('')
+export const unsavedSettings = failedWrites
+let loaded = false
 
-function readObject(key: string): Record<string, boolean> {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(key) || "{}")
-    return value && typeof value === "object" && !Array.isArray(value)
-      ? value as Record<string, boolean>
-      : {}
-  } catch {
-    return {}
-  }
+function endpoint(key: string) { return API + '/' + encodeURIComponent(key) }
+
+async function request(url: string, options: RequestInit = {}) {
+  return fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(12000), ...options })
 }
 
-function readCache<T>(key: string): ChartSettingsDocument<T> | null {
-  try {
-    const raw = localStorage.getItem(CACHE_PREFIX + key)
-    if (!raw) return null
-    const value = JSON.parse(raw) as ChartSettingsDocument<T>
-    if (!value || typeof value !== "object" || !("settings" in value)) return null
-    return value
-  } catch {
-    return null
-  }
+export async function loadDatabaseSettings() {
+  const response = await request(API)
+  if (!response.ok) throw new Error('دریافت تنظیمات از پایگاه داده ناموفق بود.')
+  const payload: { settings: ServerRow[] } = await response.json()
+  for (const row of payload.settings) rows.set(row.setting_key, row)
+  loaded = true
 }
 
-function writeCache<T>(key: string, document: ChartSettingsDocument<T>): void {
-  localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(document))
+export function databaseSetting<T>(key: string): T | undefined {
+  const value = rows.get(key)?.settings
+  return value && structuredClone(value) as T
 }
 
-export function getCachedChartSettings<T>(key: string): T | null {
-  return readCache<T>(key)?.settings ?? null
+function inOrder<T>(key: string, operation: () => Promise<T>): Promise<T> {
+  if (!loaded || settingsLoadError.value) return Promise.reject(new Error('ابتدا تنظیمات را از پایگاه داده دوباره دریافت کنید.'))
+  const previous = writes.get(key) ?? Promise.resolve()
+  const next = previous.catch(() => {}).then(operation)
+  writes.set(key, next)
+  const cleanup = () => { if (writes.get(key) === next) writes.delete(key) }
+  void next.then(cleanup, cleanup)
+  return next
 }
 
-export function saveChartSettingsLocally<T>(
-  key: string,
-  settings: T,
-  schemaVersion = 1,
-): void {
-  writeCache(key, { schemaVersion, settings })
-  const pending = readObject(PENDING_KEY)
-  pending[key] = true
-  localStorage.setItem(PENDING_KEY, JSON.stringify(pending))
+async function readRow(key: string) {
+  const response = await request(endpoint(key))
+  if (response.status === 404) { rows.delete(key); return undefined }
+  if (!response.ok) throw new Error('خواندن تنظیمات از پایگاه داده ناموفق بود.')
+  const row: ServerRow = await response.json()
+  rows.set(key, row)
+  return row
 }
 
-async function putDocument(
-  key: string,
-  document: ChartSettingsDocument,
-): Promise<void> {
-  const response = await fetch(`${API}/${encodeURIComponent(key)}`, {
-    method: "PUT",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      schema_version: document.schemaVersion,
-      settings: document.settings,
-    }),
+async function putRow(key: string, settings: Settings, version: number, headers: Record<string, string> = {}) {
+  const response = await request(endpoint(key), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ schema_version: version, settings }),
   })
-  if (!response.ok) {
-    throw new Error(`Chart settings save failed (${response.status}).`)
-  }
+  if (response.status === 412) return undefined
+  if (!response.ok) throw new Error(`ذخیره در پایگاه داده ناموفق بود (${response.status}).`)
+  const row: ServerRow = await response.json()
+  rows.set(key, row)
+  return row
 }
 
-export async function saveChartSettings<T>(
-  key: string,
-  settings: T,
-  schemaVersion = 1,
-): Promise<void> {
-  const document = { schemaVersion, settings }
-  saveChartSettingsLocally(key, settings, schemaVersion)
-  const pending = readObject(PENDING_KEY)
-  try {
-    await putDocument(key, document)
-    delete pending[key]
-  } finally {
-    localStorage.setItem(PENDING_KEY, JSON.stringify(pending))
-  }
+export function saveChartSettings(key: string, settings: Settings, version = 1) {
+  // Snapshot reactive data before a later edit or an earlier request can change it.
+  const snapshot: Settings = JSON.parse(JSON.stringify(settings))
+  return inOrder(key, async () => {
+    if (!await putRow(key, snapshot, version)) throw new Error('تنظیمات تغییر کرده است.')
+  })
 }
 
-/**
- * Pulls remote settings unless a local write is pending, then flushes pending
- * documents. The callback lets the owning component merge the remote document
- * with its current schema defaults without coupling this service to UI state.
- */
-const syncListeners = new Set<(key: string, document: ChartSettingsDocument) => void>()
-let syncInFlight: Promise<void> | null = null
+export function autosaveChartSettings(key: string, settings: Settings) {
+  const snapshot: Settings = JSON.parse(JSON.stringify(settings))
+  void saveChartSettings(key, snapshot).then(
+    () => failedWrites.delete(key),
+    () => failedWrites.set(key, snapshot),
+  )
+}
 
-async function performChartSettingsSync(): Promise<void> {
-  const response = await fetch(API, { headers: { Accept: "application/json" } })
-  if (!response.ok) throw new Error(`Chart settings load failed (${response.status}).`)
-  const payload = await response.json() as { settings?: ServerRow[] }
-  const rows = Array.isArray(payload.settings) ? payload.settings : []
-  const pending = readObject(PENDING_KEY)
-  const remoteKeys = new Set<string>()
+export function retrySettings() {
+  if (settingsLoadError.value) { window.location.reload(); return }
+  for (const [key, snapshot] of failedWrites) autosaveChartSettings(key, snapshot)
+}
 
-  for (const row of rows) {
-    if (!row || typeof row.setting_key !== "string" || !row.settings || typeof row.settings !== "object") continue
-    const key = row.setting_key
-    remoteKeys.add(key)
-    if (pending[key]) continue
-    const document = {
-      schemaVersion: Number.isInteger(row.schema_version) ? row.schema_version : 1,
-      settings: row.settings,
+export function refreshSetting(key: string) {
+  return inOrder(key, () => readRow(key))
+}
+
+// Apply a list edit to the latest server revision, including edits from other browsers.
+export function updateSetting(key: string, change: (current?: Settings) => Settings, version = 1) {
+  return inOrder(key, async () => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const current = await readRow(key)
+      const next = change(current?.settings)
+      if (current && JSON.stringify(next) === JSON.stringify(current.settings)) return current.settings
+      const condition: Record<string, string> = current
+        ? { 'If-Match': '"' + current.updated_at + '"' }
+        : { 'If-None-Match': '*' }
+      const result = await putRow(key, next, version, condition)
+      if (result) return result.settings
     }
-    writeCache(key, document)
-    for (const listener of syncListeners) listener(key, document)
-  }
-
-  for (const key of Object.keys(pending)) {
-    if (!pending[key]) continue
-    const document = readCache(key)
-    if (!document) {
-      delete pending[key]
-      continue
-    }
-    await putDocument(key, document)
-    delete pending[key]
-  }
-
-  localStorage.setItem(PENDING_KEY, JSON.stringify(pending))
-}
-
-
-export function syncChartSettings(
-  onRemote?: (key: string, document: ChartSettingsDocument) => void,
-): Promise<void> {
-  if (onRemote) syncListeners.add(onRemote)
-  if (!syncInFlight) {
-    syncInFlight = performChartSettingsSync().finally(() => {
-      syncInFlight = null
-      syncListeners.clear()
-    })
-  }
-  return syncInFlight
+    throw new Error('تنظیمات هم‌زمان تغییر کرد. دوباره تلاش کنید.')
+  })
 }

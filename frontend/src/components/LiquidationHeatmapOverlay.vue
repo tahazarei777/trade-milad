@@ -30,6 +30,8 @@ const props = defineProps<{ coin: string; timeframe: string }>()
 const chartCtx = useChartContextStore()
 const canvas = ref<HTMLCanvasElement | null>(null)
 
+defineExpose({ canvas })
+
 let heatmap: HeatmapData | null = null
 let resizeObserver: ResizeObserver | null = null
 let activeChart: any = null

@@ -138,7 +138,7 @@ import axios from 'axios'
 import UiIcon from './UiIcon.vue'
 import DrawingSettingsModal from './DrawingSettingsModal.vue'
 import DrawingObjectActions from './DrawingObjectActions.vue'
-import { buildDrawingSettingsForm, drawingKindFromToolId, saveDrawingToolSettingsToServer, syncDrawingToolSettingsFromServer, type DrawingSettingsForm } from '../services/drawing-settings.service'
+import { buildDrawingSettingsForm, drawingKindFromToolId, saveDrawingToolSettingsToServer, type DrawingSettingsForm } from '../services/drawing-settings.service'
 
 import {computed, onBeforeUnmount, onMounted, ref, watch,} from 'vue'
 
@@ -592,7 +592,7 @@ async function saveSettings(values: DrawingSettingsForm): Promise<void> {
   if (dialog.mode === 'tool') {
     try {
       await saveDrawingToolSettingsToServer(dialog.toolId, values)
-      showNotification('تنظیمات ابزار', 'تنظیمات پیش‌فرض این ابزار در مرورگر و بک‌اند ذخیره شد.', 'success')
+      showNotification('تنظیمات ابزار', 'تنظیمات پیش‌فرض این ابزار در پایگاه داده ذخیره شد.', 'success')
     } catch (error) {
       showNotification(
         'ذخیره تنظیمات',
@@ -660,18 +660,6 @@ function getPluginMarketKey(_pluginId: string): string {
 let reconciliation = Promise.resolve()
 let unmounted = false
 
-let drawingSettingsSyncPromise: Promise<void> | null = null
-
-function ensureDrawingSettingsSynced(): Promise<void> {
-  if (!drawingSettingsSyncPromise) {
-    drawingSettingsSyncPromise = syncDrawingToolSettingsFromServer().catch(error => {
-      // Local settings remain usable when the backend is offline.
-      console.warn('[drawing-settings] server sync failed; using local settings', error)
-    })
-  }
-  return drawingSettingsSyncPromise
-}
-
 let drawingEngineHost: DrawingEngineHost | null = null
 let drawingEngineSequence = 0
 let drawingEngineQueue: Promise<void> = Promise.resolve()
@@ -694,9 +682,6 @@ async function reconcileDrawingEngine(sequence: number): Promise<void> {
   const container = ctxStore.container
 
   if (!chart || !series || !container) return
-
-  await ensureDrawingSettingsSynced()
-  if (sequence !== drawingEngineSequence || unmounted) return
 
   const marketSnapshot = {
     exchange: market.exchange,
@@ -1243,7 +1228,6 @@ onMounted(async () => {
 
   loading.value = true
 
-  await ensureDrawingSettingsSynced()
 
   try {
     await loadPlugins()
@@ -1288,9 +1272,9 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.left-toolbar { position: relative; z-index: 100; flex: none; width: 49px; display: flex; flex-direction: column; align-items: center; min-height: 0; gap: 3px; padding: 7px 0; background: var(--tv-bg-secondary); border-right: 2px solid #0b0e15; overflow-y: auto; scrollbar-width: none; }
-.tool-btn { flex: none; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; color: #bfc8d9; border-radius: 5px; }
-.tool-btn svg { width: 21px; height: 21px; }
+.left-toolbar { position: relative; z-index: 100; flex: none; width: 50px; display: flex; flex-direction: column; align-items: center; min-height: 0; gap: 3px; padding: 7px 0; background: var(--tv-bg-secondary); border-radius: 3px; overflow-y: auto; scrollbar-width: none; }
+.tool-btn { flex: none; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; color: var(--tv-text-primary); border-radius: 5px; }
+.tool-btn svg { width: 23px; height: 23px; }
 .tool-btn:hover { background: var(--tv-bg-hover); color: white; }
 .tool-btn.active { color: var(--tv-accent); background: var(--tv-selected); }
 .tool-btn:disabled { opacity: .45; }
@@ -1299,7 +1283,7 @@ onBeforeUnmount(() => {
 .divider { width: 24px; height: 1px; margin: 3px 0; background: var(--tv-border-color); flex: none; }
 .spacer { flex: 1; min-height: 4px; }
 .loading-dot { color: var(--tv-text-secondary); font-size: 12px; }
-.category-popover { position: fixed; top: 59px; left: 54px; width: 250px; max-width: calc(100vw - 62px); max-height: calc(100dvh - 72px); display: flex; flex-direction: column; overflow: hidden; direction: rtl; background: var(--tv-surface); border: 1px solid #354054; border-radius: 8px; box-shadow: 0 12px 36px #05070c88; }
+.category-popover { position: fixed; top: calc(var(--tv-header-height) + 6px); left: 54px; width: 250px; max-width: calc(100vw - 62px); max-height: calc(100dvh - 72px); display: flex; flex-direction: column; overflow: hidden; direction: rtl; background: var(--tv-surface); border: 1px solid #354054; border-radius: 8px; box-shadow: 0 12px 36px #05070c88; }
 .popover-header { min-height: 42px; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--tv-border-color); font-size: 13px; }
 .popover-content { padding: 5px; overflow: auto; }
 .category-item-row { display: flex; align-items: center; gap: 4px; }

@@ -12,10 +12,7 @@
 
       <div class="indicator-popover" role="dialog" aria-label="اندیکاتورهای فعال">
         <header class="popover-heading" dir="rtl">
-          <div>
-            <strong>اندیکاتورها</strong>
-            <small>افزودن و مدیریت مطالعات نمودار</small>
-          </div>
+          <strong>اندیکاتورها</strong>
           <button type="button" class="close-menu" aria-label="بستن" @click="closeMenu">
             <UiIcon name="close" :size="15" />
           </button>
@@ -36,10 +33,6 @@
           </div>
           <TripleSmaIndicator :candles="candles" :revision="revision" :timeframe="timeframe" />
         </section>
-
-        <footer dir="rtl">
-          تنظیمات هر اندیکاتور با انتخاب چرخ‌دنده در کنار نام آن باز می‌شود.
-        </footer>
       </div>
     </details>
   </div>
@@ -261,13 +254,16 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 590px) {
-  .indicator-label {
+  .indicator-menu summary { width: 30px; padding: 0 4px; }
+  .indicator-menu summary > svg, .indicator-label {
     display: none;
   }
 
   .indicator-popover {
-    right: auto;
-    left: 0;
+    position: fixed;
+    top: var(--tv-header-height);
+    right: 8px;
+    left: auto;
   }
 }
 </style>

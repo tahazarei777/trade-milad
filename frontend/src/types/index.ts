@@ -39,3 +39,5 @@ export interface SymbolsListResponse {
   exchange: string
   symbols: string[]
 }
+
+export type WorkspacePanel = 'watchlist' | 'book' | 'data'
