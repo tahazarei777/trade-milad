@@ -18,12 +18,12 @@
       </div>
 
       <button type="button" class="drawing-object-actions__item danger" @click="emit('action', 'delete')">
-        <UiIcon name="trash-2" :size="16" />
+        <UiIcon name="trash" :size="16" />
         <span>حذف</span>
       </button>
 
       <button type="button" class="drawing-object-actions__item" @click="emit('action', 'hide')">
-        <UiIcon name="eye-off" :size="16" />
+        <UiIcon name="eyeOff" :size="16" />
         <span>پنهان کردن</span>
       </button>
 
@@ -33,7 +33,7 @@
       </button>
 
       <button type="button" class="drawing-object-actions__item" @click="emit('action', 'settings')">
-        <UiIcon name="sliders-horizontal" :size="16" />
+        <UiIcon name="settings" :size="16" />
         <span>تنظیمات ظاهری</span>
       </button>
     </section>
