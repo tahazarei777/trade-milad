@@ -361,7 +361,7 @@ export class DrawingEngineHost {
   private getDrawingSettingsAnchor(drawing: any): { x: number; y: number } {
     const rect = this.chart.chartElement().getBoundingClientRect()
     const points = Array.isArray(drawing.points) ? drawing.points : []
-    const coordinates = points.flatMap((point: any) => {
+    const coordinates: Array<{ x: number; y: number }> = points.flatMap((point: any) => {
       const time = normalizeTime(point?.time)
       const price = Number(point?.price)
       const x = time === null ? null : this.chart.timeScale().timeToCoordinate(time as any)
