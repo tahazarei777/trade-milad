@@ -114,7 +114,7 @@ function aggregate(input:Candle[],target:number,chartTf:number,gaps:boolean,wait
   for(const c of input){const t=time(c),bucket=Math.floor(t/target)*target,old=map.get(bucket);if(!old)map.set(bucket,{...c,time:bucket});else{old.high=Math.max(old.high,c.high);old.low=Math.min(old.low,c.low);old.close=c.close;old.volume+=c.volume}}
   let out=[...map.values()].sort((a,b)=>a.time-b.time)
   if(!gaps && out.length && target > chartTf) { const filled:Candle[]=[]; for(const candle of out){ const previous=filled[filled.length-1]; if(previous){ for(let t=time(previous)+target;t<time(candle);t+=target) filled.push({...previous,time:t,open:previous.close,high:previous.close,low:previous.close,close:previous.close,volume:0}) } filled.push(candle) } out=filled }
-  if(wait&&out.length&&out[out.length-1].time+target>time(input[input.length-1])+chartTf)out.pop()
+  if(wait&&out.length&&out[out.length-1].time+target>=time(input[input.length-1])+chartTf)out.pop()
   return out
 }
 function calculate(candles:Candle[],length:number,src:Source):Point[] {
@@ -157,7 +157,7 @@ function create(item:Settings,chart:IChartApi):Instance {
   const bbFillLower=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:50},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(38,166,154,0.08)',topFillColor2:'rgba(38,166,154,0.08)',bottomFillColor1:'rgba(38,166,154,0.08)',bottomFillColor2:'rgba(38,166,154,0.08)',priceLineVisible:false,lastValueVisible:false},pane);
   const overboughtGradient=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:70},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(242,54,69,0.08)',topFillColor2:'rgba(242,54,69,0.08)',bottomFillColor1:'rgba(242,54,69,0.08)',bottomFillColor2:'rgba(242,54,69,0.08)',priceLineVisible:false,lastValueVisible:false},pane);
   const oversoldGradient=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:30},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(8,153,129,0.08)',topFillColor2:'rgba(8,153,129,0.08)',bottomFillColor1:'rgba(8,153,129,0.08)',bottomFillColor2:'rgba(8,153,129,0.08)',priceLineVisible:false,lastValueVisible:false},pane);
-  const rsi=chart.addSeries(LineSeries,{color:item.style.rsiColor,lineWidth:item.style.rsiWidth as 1|2|3|4,priceLineVisible:false,lastValueVisible:true,crosshairMarkerVisible:true,title:'RSI',autoscaleInfoProvider:()=>({priceRange:{minValue:0,maxValue:100}}),priceFormat:{type:'custom',minMove:0.01,formatter:(v:number)=>v.toFixed(item.style.precision)}},pane)
+  const rsi=chart.addSeries(LineSeries,{color:item.style.rsiColor,lineWidth:item.style.rsiWidth as 1|2|3|4,priceLineVisible:false,lastValueVisible:item.style.showStatusLine,crosshairMarkerVisible:true,title:'RSI',autoscaleInfoProvider:()=>({priceRange:{minValue:0,maxValue:100}}),priceFormat:{type:'custom',minMove:0.01,formatter:(v:number)=>v.toFixed(item.style.precision)}},pane)
   const ma=chart.addSeries(LineSeries,{color:item.style.maColor,lineWidth:item.style.maWidth as 1|2|3|4,priceLineVisible:false,lastValueVisible:false,title:'RSI-based MA'},pane)
   const upperBand=chart.addSeries(LineSeries,{color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,priceLineVisible:false,lastValueVisible:false,title:'Upper Bollinger Band'},pane)
   const lowerBand=chart.addSeries(LineSeries,{color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,priceLineVisible:false,lastValueVisible:false,title:'Lower Bollinger Band'},pane)
@@ -183,7 +183,7 @@ function sync(item:Settings,chart:IChartApi){
   inst.oversoldGradient.setData(visible&&item.style.showOversoldGradient?data.map(c=>({time:time(c),value:0})):[])
   inst.bbFillUpper.applyOptions({topFillColor1:rgba(item.style.bbColor,item.style.bbOpacity/100),topFillColor2:rgba(item.style.bbColor,item.style.bbOpacity/100),visible:visible&&item.style.showBbFill&&item.inputs.maType==='sma-bb'})
   inst.bbFillLower.applyOptions({bottomFillColor1:rgba(item.style.bbColor,item.style.bbOpacity/100),bottomFillColor2:rgba(item.style.bbColor,item.style.bbOpacity/100),visible:visible&&item.style.showBbFill&&item.inputs.maType==='sma-bb'})
-  inst.rsi.applyOptions({color:item.style.rsiColor,lineWidth:item.style.rsiWidth as 1|2|3|4,visible:visible&&item.style.showRsi})
+  inst.rsi.applyOptions({color:item.style.rsiColor,lineWidth:item.style.rsiWidth as 1|2|3|4,lastValueVisible:item.style.showStatusLine,visible:visible&&item.style.showRsi})
   inst.ma.applyOptions({color:item.style.maColor,lineWidth:item.style.maWidth as 1|2|3|4,visible:visible&&item.style.showMa&&item.inputs.maType!=='none'})
   inst.upperBand.applyOptions({color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,visible:visible&&item.style.showBollinger&&item.inputs.maType==='sma-bb'})
   inst.lowerBand.applyOptions({color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,visible:visible&&item.style.showBollinger&&item.inputs.maType==='sma-bb'})
