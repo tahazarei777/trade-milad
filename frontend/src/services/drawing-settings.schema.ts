@@ -70,8 +70,6 @@ const RANGE_KINDS = new Set([
   "date-and-price-range",
 ]);
 
-const POSITIVE_NUMBER = { min: 0.000001, step: 0.000001 };
-
 function hasStyleKey(style: DrawingStyle | null, key: keyof DrawingStyle): boolean {
   return style !== null && Object.prototype.hasOwnProperty.call(style, key);
 }
