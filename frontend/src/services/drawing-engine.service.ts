@@ -210,10 +210,13 @@ export class DrawingEngineHost {
     window.addEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.addEventListener('trade:drawing-action', this.onDrawingAction)
     window.addEventListener('trade:drawing-settings-apply', this.onDrawingSettingsApply)
-    // Capture at document level: chart overlays and canvas layers can be the
-    // actual event target, while the chart root itself is not always the target.
-    document.addEventListener('pointerdown', this.onDrawingRightPointerDown, true)
-    document.addEventListener('contextmenu', this.onDrawingContextMenu, true)
+    const updateSelectionPosition = () => this.scheduleSelectedDrawingSettingsPosition()
+    this.chart.timeScale().subscribeVisibleTimeRangeChange(updateSelectionPosition)
+    this.unsubscribers.push(() => this.chart.timeScale().unsubscribeVisibleTimeRangeChange(updateSelectionPosition))
+
+    const selectionResizeObserver = new ResizeObserver(updateSelectionPosition)
+    selectionResizeObserver.observe(this.chart.chartElement())
+    this.unsubscribers.push(() => selectionResizeObserver.disconnect())
     window.addEventListener('keydown', this.onUndoRedoKey)
 
     await this.loadDrawings()
@@ -228,6 +231,7 @@ export class DrawingEngineHost {
     this.unsubscribers.push(
       this.manager.on('change', () => {
         this.renderObjectTree()
+        this.scheduleSelectedDrawingSettingsPosition()
 
         if (this.hydrateInProgress) return
 
@@ -246,7 +250,10 @@ export class DrawingEngineHost {
     )
 
     this.unsubscribers.push(
-      this.manager.on('selection', () => this.renderObjectTree()),
+      this.manager.on('selection', selectedIds => {
+        this.renderObjectTree()
+        this.emitSelectedDrawingSettings(selectedIds)
+      }),
     )
 
     this.unsubscribers.push(
@@ -323,73 +330,81 @@ export class DrawingEngineHost {
     this.manager.update({ ...drawing, style } as any)
   }
 
-  private findDrawingAtPointer(event: MouseEvent): any | null {
-    if (!this.manager) return null
-
-    // DrawingManager keeps hit-testing internal. Use its same hit pipeline
-    // so context menus target the topmost visible drawing, including filled
-    // shapes, rather than approximating with DOM coordinates.
-    const internals = this.manager as any
-    try {
-      const point = internals.panePoint(event)
-      return internals.hitTopmost(point, true, false)?.drawing ?? null
-    } catch (error) {
-      console.debug('[drawing] pointer hit-test failed', error)
-      return null
+  private emitSelectedDrawingSettings(selectedIds: readonly string[]): void {
+    if (!this.manager || selectedIds.length !== 1) {
+      window.dispatchEvent(new CustomEvent('trade:drawing-settings-close'))
+      return
     }
-  }
 
-  private isInsideChartEvent(event: Event): boolean {
-    const chartElement = this.chart.chartElement()
-    if (event.composedPath().includes(chartElement)) return true
-    const target = event.target
-    return target instanceof Node && chartElement.contains(target)
-  }
-
-  private readonly onDrawingRightPointerDown = (event: PointerEvent): void => {
-    if (event.button !== 2 || !this.isInsideChartEvent(event)) return
-    // A right click on a drawing is reserved for settings. Right-drag on
-    // empty chart space still reaches the chart pan controller.
-    if (this.findDrawingAtPointer(event)) event.stopPropagation()
-  }
-
-  private readonly onDrawingContextMenu = (event: MouseEvent): void => {
-    if (!this.manager || !this.isInsideChartEvent(event)) return
-
-    let drawing = this.findDrawingAtPointer(event)
-
-    // The manager suppresses hover while a drawing tool is armed. If its
-    // private hit-test is unavailable in a bundled build, still allow the
-    // currently selected drawing to open its own settings.
+    const drawing = this.manager.get(selectedIds[0])
     if (!drawing) {
-      const hoveredId = this.manager.hoveredId()
-      if (hoveredId) drawing = this.manager.get(hoveredId) ?? null
+      window.dispatchEvent(new CustomEvent('trade:drawing-settings-close'))
+      return
     }
-    if (!drawing) {
-      const selectedIds = this.manager.selection()
-      if (selectedIds.length === 1) {
-        drawing = this.manager.get(selectedIds[0]) ?? null
-      }
-    }
-    if (!drawing) return
-
-    event.preventDefault()
-    event.stopPropagation()
-    event.stopImmediatePropagation()
-    this.manager.select([drawing.id])
 
     window.dispatchEvent(new CustomEvent('trade:drawing-settings-request', {
       detail: {
         drawing: {
           id: drawing.id,
           kind: drawing.kind,
-          points: (drawing.points ?? []).map((point: any) => ({ ...point })),
-          style: { ...(drawing.style ?? {}) },
-          text: drawing.text ?? '',
-          name: drawing.name ?? '',
+          points: (drawing as any).points?.map((point: any) => ({ ...point })) ?? [],
+          style: { ...(drawing as any).style ?? {} },
+          text: (drawing as any).text ?? '',
+          name: (drawing as any).name ?? '',
         },
+        position: this.getDrawingSettingsAnchor(drawing as any),
       },
     }))
+  }
+
+  private getDrawingSettingsAnchor(drawing: any): { x: number; y: number } {
+    const rect = this.chart.chartElement().getBoundingClientRect()
+    const points = Array.isArray(drawing.points) ? drawing.points : []
+    const coordinates = points.flatMap((point: any) => {
+      const time = normalizeTime(point?.time)
+      const price = Number(point?.price)
+      const x = time === null ? null : this.chart.timeScale().timeToCoordinate(time as any)
+      const y = Number.isFinite(price) ? this.series.priceToCoordinate(price) : null
+      return x !== null && x !== undefined && y !== null
+        ? [{ x: rect.left + x, y: rect.top + y }]
+        : []
+    })
+
+    if (!coordinates.length) {
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      }
+    }
+
+    const center = coordinates.reduce(
+      (acc, point) => ({ x: acc.x + point.x, y: acc.y + point.y }),
+      { x: 0, y: 0 },
+    )
+    return {
+      x: center.x / coordinates.length,
+      y: center.y / coordinates.length,
+    }
+  }
+
+  private selectedPositionFrame: number | null = null
+
+  private scheduleSelectedDrawingSettingsPosition(): void {
+    if (this.selectedPositionFrame !== null) return
+    this.selectedPositionFrame = window.requestAnimationFrame(() => {
+      this.selectedPositionFrame = null
+      if (!this.manager) return
+      const selectedIds = this.manager.selection()
+      if (selectedIds.length !== 1) return
+      const drawing = this.manager.get(selectedIds[0]) as any
+      if (!drawing) return
+      window.dispatchEvent(new CustomEvent('trade:drawing-settings-position', {
+        detail: {
+          drawingId: drawing.id,
+          position: this.getDrawingSettingsAnchor(drawing),
+        },
+      }))
+    })
   }
 
   private readonly onDrawingSettingsApply = (event: Event): void => {
@@ -1057,8 +1072,6 @@ export class DrawingEngineHost {
     window.removeEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.removeEventListener('trade:drawing-action', this.onDrawingAction)
     window.removeEventListener('trade:drawing-settings-apply', this.onDrawingSettingsApply)
-    document.removeEventListener('pointerdown', this.onDrawingRightPointerDown, true)
-    document.removeEventListener('contextmenu', this.onDrawingContextMenu, true)
     window.removeEventListener('keydown', this.onUndoRedoKey)
 
     if (this.persistTimer !== null) {
@@ -1074,6 +1087,10 @@ export class DrawingEngineHost {
     await this.persistQueue
 
     this.destroyed = true
+    if (this.selectedPositionFrame !== null) {
+      window.cancelAnimationFrame(this.selectedPositionFrame)
+      this.selectedPositionFrame = null
+    }
     for (const unsubscribe of this.unsubscribers.splice(0)) {
       try { unsubscribe() } catch { /* ignore cleanup errors */ }
     }
