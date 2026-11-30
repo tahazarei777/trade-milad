@@ -574,7 +574,7 @@ export class DrawingEngineHost {
       }
 
       // Long/short positions are one-point drawings; stop and target are stored as style offsets.
-      points = [{ ...drawing.points[0], price: entryPrice }]
+      points = [{ ...drawing.points[0], price: entryPrice }] as Drawing["points"]
       style.stopLevel = Math.abs(entryPrice - stopPrice)
       style.profitLevel = Math.abs(targetPrice - entryPrice)
       style.accountSize = values.accountSize
