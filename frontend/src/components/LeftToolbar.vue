@@ -118,6 +118,7 @@
         :kind="settingsDialog.kind"
         :direction="settingsDialog.direction"
         :initial-values="settingsDialog.initialValues"
+        :position="settingsDialog.position"
         @close="settingsDialog = null"
         @save="saveSettings"
     />
@@ -409,6 +410,7 @@ interface SettingsDialogState {
   kind: string
   direction: 'long' | 'short' | null
   drawingId?: string
+  position?: { x: number; y: number }
   initialValues: DrawingSettingsForm
 }
 
@@ -441,6 +443,7 @@ function handleDrawingSettingsRequest(event: Event): void {
       text?: string
       name?: string
     }
+    position?: { x: number; y: number }
   }>).detail
   const drawing = detail?.drawing
   if (!drawing?.id || !drawing.kind) return
@@ -459,6 +462,7 @@ function handleDrawingSettingsRequest(event: Event): void {
       kind: drawing.kind,
       direction: drawing.kind === 'long-position' ? 'long' : drawing.kind === 'short-position' ? 'short' : null,
       drawingId: drawing.id,
+      position: detail?.position,
       initialValues,
     }
     activeCategory.value = null
@@ -470,6 +474,28 @@ function handleDrawingSettingsRequest(event: Event): void {
       'error',
     )
   }
+}
+
+function handleDrawingSettingsPosition(event: Event): void {
+  const detail = (event as CustomEvent<{
+    drawingId?: string
+    position?: { x: number; y: number }
+  }>).detail
+  if (
+    settingsDialog.value?.mode !== 'drawing' ||
+    !detail?.drawingId ||
+    settingsDialog.value.drawingId !== detail.drawingId ||
+    !detail.position
+  ) return
+
+  settingsDialog.value = {
+    ...settingsDialog.value,
+    position: detail.position,
+  }
+}
+
+function handleDrawingSettingsClose(): void {
+  if (settingsDialog.value?.mode === 'drawing') settingsDialog.value = null
 }
 
 function saveSettings(values: DrawingSettingsForm): void {
@@ -1090,6 +1116,8 @@ onMounted(async () => {
       handleDrawingControlsState,
   )
   window.addEventListener('trade:drawing-settings-request', handleDrawingSettingsRequest)
+  window.addEventListener('trade:drawing-settings-position', handleDrawingSettingsPosition)
+  window.addEventListener('trade:drawing-settings-close', handleDrawingSettingsClose)
 
   window.addEventListener(
       'pointerdown',
@@ -1121,6 +1149,8 @@ onBeforeUnmount(() => {
       handleDrawingControlsState,
   )
   window.removeEventListener('trade:drawing-settings-request', handleDrawingSettingsRequest)
+  window.removeEventListener('trade:drawing-settings-position', handleDrawingSettingsPosition)
+  window.removeEventListener('trade:drawing-settings-close', handleDrawingSettingsClose)
 
   window.removeEventListener(
       'pointerdown',
