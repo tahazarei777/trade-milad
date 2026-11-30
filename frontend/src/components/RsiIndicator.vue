@@ -153,13 +153,13 @@ function rgba(hex:string,opacity:number){const value=hex.replace('#','');const n
 function create(item:Settings,chart:IChartApi):Instance {
   const pane=chart.panes().length
   const background=chart.addSeries(BaselineSeries,{baseValue:{type:'price',price:30},topLineVisible:false,bottomLineVisible:false,topFillColor1:'rgba(126,87,194,0.08)',topFillColor2:'rgba(126,87,194,0.08)',bottomFillColor1:'rgba(126,87,194,0.08)',bottomFillColor2:'rgba(126,87,194,0.08)',priceLineVisible:false,lastValueVisible:false},pane)
-  const rsi=chart.addSeries(LineSeries,{color:item.style.rsiColor,lineWidth:item.style.rsiWidth as 1|2|3|4,priceLineVisible:false,lastValueVisible:true,crosshairMarkerVisible:true,title:'RSI',priceFormat:{type:'custom',minMove:0.01,formatter:(v:number)=>v.toFixed(2)}},pane)
+  const rsi=chart.addSeries(LineSeries,{color:item.style.rsiColor,lineWidth:item.style.rsiWidth as 1|2|3|4,priceLineVisible:false,lastValueVisible:true,crosshairMarkerVisible:true,title:'RSI',autoscaleInfoProvider:()=>({priceRange:{minValue:0,maxValue:100}}),priceFormat:{type:'custom',minMove:0.01,formatter:(v:number)=>v.toFixed(2)}},pane)
   const ma=chart.addSeries(LineSeries,{color:item.style.maColor,lineWidth:item.style.maWidth as 1|2|3|4,priceLineVisible:false,lastValueVisible:false,title:'RSI-based MA'},pane)
   const upperBand=chart.addSeries(LineSeries,{color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,priceLineVisible:false,lastValueVisible:false,title:'Upper Bollinger Band'},pane)
   const lowerBand=chart.addSeries(LineSeries,{color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,priceLineVisible:false,lastValueVisible:false,title:'Lower Bollinger Band'},pane)
   const levels=[rsi.createPriceLine({price:70,color:item.style.upperColor,lineWidth:1,lineStyle:lineStyle(item.style.upperLine),axisLabelVisible:true,title:'70'}),rsi.createPriceLine({price:50,color:item.style.middleColor,lineWidth:1,lineStyle:lineStyle(item.style.middleLine),axisLabelVisible:false,title:'50'}),rsi.createPriceLine({price:30,color:item.style.lowerColor,lineWidth:1,lineStyle:lineStyle(item.style.lowerLine),axisLabelVisible:true,title:'30'})]
   const markers=createSeriesMarkers(rsi,[])
-  chart.panes()[pane]?.setHeight(145)
+  rsi.priceScale().applyOptions({autoScale:true,scaleMargins:{top:0.02,bottom:0.02}})\n  chart.panes()[pane]?.setHeight(145)
   return{rsi,ma,upperBand,lowerBand,background,levels,markers}
 }
 function sync(item:Settings,chart:IChartApi){
