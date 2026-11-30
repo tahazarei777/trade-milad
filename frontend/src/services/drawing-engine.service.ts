@@ -1012,6 +1012,8 @@ export class DrawingEngineHost {
               kind: drawing.kind,
               points: (drawing.points ?? []).map((point: any) => ({ ...point })),
               style: { ...(drawing.style ?? {}) },
+              text: drawing.text ?? '',
+              name: drawing.name ?? '',
             },
           },
         }))
