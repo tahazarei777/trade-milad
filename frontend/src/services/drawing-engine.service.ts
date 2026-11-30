@@ -210,8 +210,10 @@ export class DrawingEngineHost {
     window.addEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.addEventListener('trade:drawing-action', this.onDrawingAction)
     window.addEventListener('trade:drawing-settings-apply', this.onDrawingSettingsApply)
-    this.chart.chartElement().addEventListener('pointerdown', this.onDrawingRightPointerDown, true)
-    this.chart.chartElement().addEventListener('contextmenu', this.onDrawingContextMenu, true)
+    // Capture at document level: chart overlays and canvas layers can be the
+    // actual event target, while the chart root itself is not always the target.
+    document.addEventListener('pointerdown', this.onDrawingRightPointerDown, true)
+    document.addEventListener('contextmenu', this.onDrawingContextMenu, true)
     window.addEventListener('keydown', this.onUndoRedoKey)
 
     await this.loadDrawings()
@@ -337,20 +339,44 @@ export class DrawingEngineHost {
     }
   }
 
+  private isInsideChartEvent(event: Event): boolean {
+    const chartElement = this.chart.chartElement()
+    if (event.composedPath().includes(chartElement)) return true
+    const target = event.target
+    return target instanceof Node && chartElement.contains(target)
+  }
+
   private readonly onDrawingRightPointerDown = (event: PointerEvent): void => {
-    if (event.button !== 2) return
+    if (event.button !== 2 || !this.isInsideChartEvent(event)) return
     // A right click on a drawing is reserved for settings. Right-drag on
     // empty chart space still reaches the chart pan controller.
     if (this.findDrawingAtPointer(event)) event.stopPropagation()
   }
 
   private readonly onDrawingContextMenu = (event: MouseEvent): void => {
-    const drawing = this.findDrawingAtPointer(event)
+    if (!this.manager || !this.isInsideChartEvent(event)) return
+
+    let drawing = this.findDrawingAtPointer(event)
+
+    // The manager suppresses hover while a drawing tool is armed. If its
+    // private hit-test is unavailable in a bundled build, still allow the
+    // currently selected drawing to open its own settings.
+    if (!drawing) {
+      const hoveredId = this.manager.hoveredId()
+      if (hoveredId) drawing = this.manager.get(hoveredId) ?? null
+    }
+    if (!drawing) {
+      const selectedIds = this.manager.selection()
+      if (selectedIds.length === 1) {
+        drawing = this.manager.get(selectedIds[0]) ?? null
+      }
+    }
     if (!drawing) return
 
     event.preventDefault()
     event.stopPropagation()
-    this.manager?.select([drawing.id])
+    event.stopImmediatePropagation()
+    this.manager.select([drawing.id])
 
     window.dispatchEvent(new CustomEvent('trade:drawing-settings-request', {
       detail: {
@@ -1031,8 +1057,8 @@ export class DrawingEngineHost {
     window.removeEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.removeEventListener('trade:drawing-action', this.onDrawingAction)
     window.removeEventListener('trade:drawing-settings-apply', this.onDrawingSettingsApply)
-    this.chart.chartElement().removeEventListener('pointerdown', this.onDrawingRightPointerDown, true)
-    this.chart.chartElement().removeEventListener('contextmenu', this.onDrawingContextMenu, true)
+    document.removeEventListener('pointerdown', this.onDrawingRightPointerDown, true)
+    document.removeEventListener('contextmenu', this.onDrawingContextMenu, true)
     window.removeEventListener('keydown', this.onUndoRedoKey)
 
     if (this.persistTimer !== null) {
