@@ -131,7 +131,10 @@ function buildAppearanceFields(
   if (hasStyleKey(factoryStyle, "fillBackground")) {
     fields.push(booleanField("style.fillBackground", "نمایش ناحیه داخلی"));
   }
-  if (hasStyleKey(factoryStyle, "backgroundColor")) {
+  if (
+    hasStyleKey(factoryStyle, "backgroundColor") ||
+    hasStyleKey(factoryStyle, "fillBackground")
+  ) {
     fields.push(colorField("style.backgroundColor", "رنگ پس‌زمینه"));
   }
   if (hasStyleKey(factoryStyle, "transparency")) {
