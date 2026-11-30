@@ -18,6 +18,7 @@ class PersistenceConfig(AppConfig):
             "chart",
             "drawing",
             "drawing_tool_setting",
+            "chart_setting",
             "market_sync_state",
             "price_alert",
         )
