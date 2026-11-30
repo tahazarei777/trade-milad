@@ -583,13 +583,14 @@ export class DrawingEngineHost {
       style.lotSize = values.lotSize
     }
 
-    const updated: Drawing = {
+    // The discriminated Drawing union couples each kind to a fixed point tuple; this update preserves that tuple's length.
+    const updated = {
       ...drawing,
       points,
       style,
       text: values.text,
       name: values.name.trim() || undefined,
-    }
+    } as Drawing
 
     this.manager.update(updated)
     this.notify('تنظیمات ترسیم', 'تغییرات روی همین شکل اعمال و ذخیره شد.', 'success')
@@ -1173,6 +1174,7 @@ export class DrawingEngineHost {
     if (this.destroyed || this.stopping) return
     this.stopping = true
     window.dispatchEvent(new CustomEvent('trade:drawing-object-blur'))
+    this.container.removeEventListener('dblclick', this.onDrawingDoubleClick, true)
 
     window.removeEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.removeEventListener('trade:drawing-action', this.onDrawingAction)
@@ -1194,7 +1196,6 @@ export class DrawingEngineHost {
     await this.persistQueue
 
     this.destroyed = true
-    this.container.removeEventListener('dblclick', this.onDrawingDoubleClick, true)
     if (this.selectedPositionFrame !== null) {
       window.cancelAnimationFrame(this.selectedPositionFrame)
       this.selectedPositionFrame = null
