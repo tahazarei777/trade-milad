@@ -96,7 +96,7 @@
           </button>
 
           <button
-              v-if="item.kind === 'tool' && isPositionTool(item.id)"
+              v-if="item.kind === 'tool'"
               class="category-settings-btn"
               type="button"
               title="تنظیمات پیش‌فرض این ابزار"
@@ -115,6 +115,7 @@
         :visible="true"
         :mode="settingsDialog.mode"
         :tool-id="settingsDialog.toolId"
+        :kind="settingsDialog.kind"
         :direction="settingsDialog.direction"
         :initial-values="settingsDialog.initialValues"
         @close="settingsDialog = null"
@@ -128,7 +129,7 @@
 import axios from 'axios'
 import UiIcon from './UiIcon.vue'
 import DrawingSettingsModal from './DrawingSettingsModal.vue'
-import { getPositionToolSettings, savePositionToolSettings, type PositionSettingsForm, type PositionToolId } from '../services/drawing-settings.service'
+import { buildDrawingSettingsForm, drawingKindFromToolId, saveDrawingToolSettings, type DrawingSettingsForm } from '../services/drawing-settings.service'
 
 import {computed, onBeforeUnmount, onMounted, ref, watch,} from 'vue'
 
@@ -404,24 +405,28 @@ const objectTreeOpen = ref(false)
 
 interface SettingsDialogState {
   mode: 'tool' | 'drawing'
-  toolId: PositionToolId
-  direction: 'long' | 'short'
+  toolId: string
+  kind: string
+  direction: 'long' | 'short' | null
   drawingId?: string
-  initialValues: PositionSettingsForm
+  initialValues: DrawingSettingsForm
 }
 
 const settingsDialog = ref<SettingsDialogState | null>(null)
 
-function isPositionTool(toolId: string): toolId is PositionToolId {
-  return toolId === 'long_position' || toolId === 'short_position'
-}
-
-function openToolSettings(toolId: PositionToolId): void {
+function openToolSettings(toolId: string): void {
+  const kind = drawingKindFromToolId(toolId)
+  const canonicalToolId = toolId
   settingsDialog.value = {
     mode: 'tool',
-    toolId,
-    direction: toolId === 'long_position' ? 'long' : 'short',
-    initialValues: getPositionToolSettings(toolId),
+    toolId: canonicalToolId,
+    kind,
+    direction: kind === 'long-position' ? 'long' : kind === 'short-position' ? 'short' : null,
+    initialValues: buildDrawingSettingsForm({
+      toolId: canonicalToolId,
+      kind,
+      mode: 'tool',
+    }),
   }
   activeCategory.value = null
 }
@@ -431,51 +436,40 @@ function handleDrawingSettingsRequest(event: Event): void {
     drawing?: {
       id: string
       kind: string
-      points?: Array<{ time: number; price: number }>
+      points?: Array<{ time: number | string; price: number }>
       style?: Record<string, any>
+      text?: string
+      name?: string
     }
   }>).detail
   const drawing = detail?.drawing
-  if (!drawing || (drawing.kind !== 'long-position' && drawing.kind !== 'short-position')) return
+  if (!drawing?.id || !drawing.kind) return
 
-  const toolId: PositionToolId = drawing.kind === 'long-position' ? 'long_position' : 'short_position'
-  const direction = toolId === 'long_position' ? 'long' : 'short'
-  const defaults = getPositionToolSettings(toolId)
-  const entryPrice = Number(drawing.points?.[0]?.price)
-  if (!Number.isFinite(entryPrice) || entryPrice <= 0) {
-    showNotification('تنظیمات موقعیت', 'قیمت ورود این شکل قابل خواندن نیست.', 'warning')
-    return
-  }
-
-  const stopLevel = Number(drawing.style?.stopLevel ?? entryPrice * defaults.stopPercent / 100)
-  const profitLevel = Number(drawing.style?.profitLevel ?? entryPrice * defaults.targetPercent / 100)
+  const toolId = drawing.kind.replace(/-/g, '_')
   settingsDialog.value = {
     mode: 'drawing',
     toolId,
-    direction,
+    kind: drawing.kind,
+    direction: drawing.kind === 'long-position' ? 'long' : drawing.kind === 'short-position' ? 'short' : null,
     drawingId: drawing.id,
-    initialValues: {
-      ...defaults,
-      entryPrice,
-      stopPrice: direction === 'long' ? entryPrice - stopLevel : entryPrice + stopLevel,
-      targetPrice: direction === 'long' ? entryPrice + profitLevel : entryPrice - profitLevel,
-    },
+    initialValues: buildDrawingSettingsForm({
+      toolId,
+      kind: drawing.kind,
+      mode: 'drawing',
+      drawing,
+    }),
   }
   activeCategory.value = null
 }
 
-function saveSettings(values: PositionSettingsForm): void {
+function saveSettings(values: DrawingSettingsForm): void {
   const dialog = settingsDialog.value
   if (!dialog) return
 
   if (dialog.mode === 'tool') {
     try {
-      savePositionToolSettings(dialog.toolId, values)
-      showNotification(
-        'تنظیمات ابزار',
-        'پیش‌فرض‌های این ابزار برای رسم موقعیت‌های جدید ذخیره شد.',
-        'success',
-      )
+      saveDrawingToolSettings(dialog.toolId, values)
+      showNotification('تنظیمات ابزار', 'تنظیمات پیش‌فرض این ابزار برای ترسیم‌های بعدی ذخیره شد.', 'success')
     } catch (error) {
       showNotification(
         'ذخیره تنظیمات',
