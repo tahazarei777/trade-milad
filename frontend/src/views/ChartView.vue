@@ -9,12 +9,15 @@
         <i>·</i><b>{{ interval }}</b><i>·</i><b class="exchange">{{ exchange }}</b>
         <div class="unit" :title="'واحد قیمت: ' + quote">{{ quote }}</div>
       </div>
+      <ChartAppearanceSettings v-model="appearanceSettings" />
       <div class="legend numbers" :class="candle && (candle.close >= candle.open ? 'positive' : 'negative')">
         <span v-for="field in priceFields" :key="field.key" :title="field.title">
           <small>{{ field.label }}</small>{{ formatPrice(candle?.[field.key]) }}
         </span>
         <span class="bar-change">{{ formatChange(changeSince(candle?.open, candle?.close)) }}</span>
       </div>
+      <RsiIndicator :candles="displayCandles" :revision="market.candleRevision" :timeframe="interval" />
+      <TripleSmaIndicator :candles="displayCandles" :revision="market.candleRevision" :timeframe="interval" />
     </header>
     <div class="chart-wrapper">
 
@@ -22,7 +25,7 @@
                         :candle-revision="market.candleRevision"
                         :live-price="isDisplayedMarket ? market.livePrice?.price ?? null : null"
                         :history-loading="market.historyLoading" :history-exhausted="market.historyExhausted"
-                        :grid="grid" :volume="volume" :hollow="hollow" :free-pan="freePan"
+                        :grid="grid" :volume="volume" :hollow="hollow" :free-pan="freePan" :appearance="appearanceSettings"
                         @inspect="hoverTime = $event" @near-history-start="loadOlderCandles"/>
       <LiquidationHeatmapOverlay v-if="liquidationHeatmapEnabled" :coin="base" :timeframe="interval"/>
       <div v-if="volume && displayCandles.length" class="volume-key numbers">
@@ -87,12 +90,21 @@ import UiIcon from '../components/UiIcon.vue'
 import {assetInfo, changeSince, formatChange, formatPrice, formatVolume} from '../market_display'
 import TradingViewChart from '../components/TradingViewChart.vue'
 import LiquidationHeatmapOverlay from '../components/LiquidationHeatmapOverlay.vue'
+import RsiIndicator from '../components/RsiIndicator.vue'
+import TripleSmaIndicator from '../components/TripleSmaIndicator.vue'
+import ChartAppearanceSettings from '../components/ChartAppearanceSettings.vue'
+import { DEFAULT_CHART_APPEARANCE, type ChartAppearanceSettings as ChartAppearance } from '../types/chart-settings'
+import { getCachedChartSettings, saveChartSettings, syncChartSettings } from '../services/chart-settings.service'
 import {useMarketStore} from '../stores/market_store'
 import type {Candle} from '../types'
 
 defineProps<{ grid: boolean, volume: boolean, hollow: boolean }>()
 const market = useMarketStore()
 const freePan = ref(false)
+const appearanceSettings = ref<ChartAppearance>({
+  ...DEFAULT_CHART_APPEARANCE,
+  ...(getCachedChartSettings<Partial<ChartAppearance>>('chart:appearance') ?? {}),
+})
 const liquidationHeatmapEnabled = ref(false)
 const hoverTime = ref<number | null>(null)
 const clock = ref(new Date().toISOString().slice(11, 19))
@@ -101,6 +113,11 @@ const priceFields = [
   {key: 'open', label: 'O', title: 'قیمت باز شدن'}, {key: 'high', label: 'H', title: 'بیشترین قیمت'},
   {key: 'low', label: 'L', title: 'کمترین قیمت'}, {key: 'close', label: 'C', title: 'قیمت بسته شدن'},
 ] as const
+
+watch(appearanceSettings, settings => {
+  void saveChartSettings('chart:appearance', { ...settings })
+    .catch(error => console.warn('[settings] chart appearance sync queued for retry', error))
+}, { deep: true })
 
 function openSearch() {
   window.dispatchEvent(new Event('trade:open-symbol-search'))
@@ -362,6 +379,17 @@ defineExpose({
 })
 
 onMounted(() => {
+  void syncChartSettings((settingKey, document) => {
+    if (settingKey !== 'chart:appearance' || !document.settings || typeof document.settings !== 'object') return
+    appearanceSettings.value = {
+      ...DEFAULT_CHART_APPEARANCE,
+      ...(document.settings as Partial<ChartAppearance>),
+    }
+  }).then(() => {
+    if (!getCachedChartSettings<ChartAppearance>('chart:appearance')) {
+      return saveChartSettings('chart:appearance', appearanceSettings.value)
+    }
+  }).catch(error => console.warn('[settings] chart appearance remote settings unavailable', error))
   window.addEventListener('keydown', onChartKeydown)
   clockTimer = window.setInterval(() => {
     clock.value = new Date().toISOString().slice(11, 19)
