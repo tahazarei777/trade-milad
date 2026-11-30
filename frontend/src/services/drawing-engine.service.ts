@@ -251,9 +251,11 @@ export class DrawingEngineHost {
     )
 
     this.unsubscribers.push(
-      this.manager.on('selection', selectedIds => {
+      this.manager.on('selection', () => {
         this.renderObjectTree()
-        this.emitSelectedDrawingSettings(selectedIds)
+        // Never run UI code inside DrawingManager's synchronous selection event:
+        // an exception here would interrupt the library's placement/drag flow.
+        this.scheduleSelectedDrawingSettingsRequest()
       }),
     )
 
@@ -395,6 +397,26 @@ export class DrawingEngineHost {
   }
 
   private selectedPositionFrame: number | null = null
+  private selectedSettingsFrame: number | null = null
+
+  private scheduleSelectedDrawingSettingsRequest(): void {
+    if (this.selectedSettingsFrame !== null) {
+      window.cancelAnimationFrame(this.selectedSettingsFrame)
+    }
+
+    this.selectedSettingsFrame = window.requestAnimationFrame(() => {
+      this.selectedSettingsFrame = null
+      if (!this.manager) return
+
+      try {
+        this.emitSelectedDrawingSettings(this.manager.selection())
+      } catch (error) {
+        // Settings UI is optional; it must never break core drawing interactions.
+        console.error('[drawing-settings] selection panel update failed', error)
+        window.dispatchEvent(new CustomEvent('trade:drawing-settings-close'))
+      }
+    })
+  }
 
   private scheduleSelectedDrawingSettingsPosition(): void {
     if (this.selectedPositionFrame !== null) return
@@ -405,12 +427,17 @@ export class DrawingEngineHost {
       if (selectedIds.length !== 1) return
       const drawing = this.manager.get(selectedIds[0]) as any
       if (!drawing) return
-      window.dispatchEvent(new CustomEvent('trade:drawing-settings-position', {
-        detail: {
-          drawingId: drawing.id,
-          position: this.getDrawingSettingsAnchor(drawing),
-        },
-      }))
+
+      try {
+        window.dispatchEvent(new CustomEvent('trade:drawing-settings-position', {
+          detail: {
+            drawingId: drawing.id,
+            position: this.getDrawingSettingsAnchor(drawing),
+          },
+        }))
+      } catch (error) {
+        console.debug('[drawing-settings] could not reposition selected panel', error)
+      }
     })
   }
 
@@ -1096,6 +1123,10 @@ export class DrawingEngineHost {
     if (this.selectedPositionFrame !== null) {
       window.cancelAnimationFrame(this.selectedPositionFrame)
       this.selectedPositionFrame = null
+    }
+    if (this.selectedSettingsFrame !== null) {
+      window.cancelAnimationFrame(this.selectedSettingsFrame)
+      this.selectedSettingsFrame = null
     }
     for (const unsubscribe of this.unsubscribers.splice(0)) {
       try { unsubscribe() } catch { /* ignore cleanup errors */ }
