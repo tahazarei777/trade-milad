@@ -245,10 +245,10 @@ function buildTextFields(
     fields.push(colorField("style.backgroundColor", "رنگ پس‌زمینه"));
   }
 
-  if (hasStyleKey(factoryStyle, "drawBorder")) {
+  if (hasStyleKey(factoryStyle, "drawBorder") || kind === "note") {
     fields.push(booleanField("style.drawBorder", "نمایش حاشیه"));
   }
-  if (hasStyleKey(factoryStyle, "borderColor")) {
+  if (hasStyleKey(factoryStyle, "borderColor") || kind === "note") {
     fields.push(colorField("style.borderColor", "رنگ حاشیه"));
   }
   if (kind === "text" || kind === "callout") {
