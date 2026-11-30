@@ -378,8 +378,14 @@ export class DrawingEngineHost {
       }
     }
 
-    const center = coordinates.reduce(
-      (acc, point) => ({ x: acc.x + point.x, y: acc.y + point.y }),
+    const center = coordinates.reduce<{ x: number; y: number }>(
+      (
+        acc: { x: number; y: number },
+        point: { x: number; y: number },
+      ) => ({
+        x: acc.x + point.x,
+        y: acc.y + point.y,
+      }),
       { x: 0, y: 0 },
     )
     return {
