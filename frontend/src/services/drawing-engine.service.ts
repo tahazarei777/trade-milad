@@ -934,7 +934,8 @@ export class DrawingEngineHost {
       settings.title = 'تنظیمات موقعیت'
       const supportsPositionSettings =
         drawing.kind === 'long-position' || drawing.kind === 'short-position'
-      settings.disabled = !supportsPositionSettings || drawing.locked === true
+      settings.hidden = !supportsPositionSettings
+      settings.disabled = drawing.locked === true
       settings.style.cssText = 'border:1px solid #454d5b;border-radius:4px;background:#202635;color:#d1d4dc;padding:4px 6px;cursor:pointer'
       settings.addEventListener('click', () => {
         if (!supportsPositionSettings || drawing.locked === true) return
