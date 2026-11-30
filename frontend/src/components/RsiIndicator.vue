@@ -103,17 +103,17 @@ const instances = new Map<string, Instance>()
 const editingId = reactive<{value:string|null}>({value:null})
 const activeTab = reactive<{value:'inputs'|'style'|'visibility'}>({value:'inputs'})
 const editing = computed(() => editingId.value !== null)
-const current = computed(() => settings.find(x => x.id === editingId.value) || settings[0])
-const timeframeSeconds = (tf:string):number => tf==='D'?86400:tf==='W'?604800:tf==='M'?2592000:(Number(tf.match(/^\d+/)?.[0]||0)*(tf.endsWith('m')?60:tf.endsWith('h')?3600:tf.endsWith('d')?86400:0))
+const current = computed(() => settings.find(x => x.id === editingId.value) || settings[0] || defaults(''))
+const timeframeSeconds = (tf:string):number => tf==='D'?86400:tf==='W'||tf==='1w'?604800:tf==='M'||tf==='1M'?2592000:(Number(tf.match(/^\d+/)?.[0]||0)*(tf.endsWith('m')?60:tf.endsWith('h')?3600:tf.endsWith('d')?86400:0))
 function group(tf:string):VisibilityKey { if(tf==='W')return 'weeks';if(tf==='M')return 'months';const s=timeframeSeconds(tf);if(!s)return 'seconds';if(s<3600)return 'minutes';if(s<86400)return 'hours';if(s<604800)return 'days';return 'weeks' }
 function time(c:Candle):UTCTimestamp { return Math.floor(c.time>1e10?c.time/1000:c.time) as UTCTimestamp }
 function source(c:Candle,s:Source):number { switch(s){case'open':return c.open;case'high':return c.high;case'low':return c.low;case'hl2':return(c.high+c.low)/2;case'hlc3':return(c.high+c.low+c.close)/3;case'ohlc4':return(c.open+c.high+c.low+c.close)/4;case'hlcc4':return(c.high+c.low+2*c.close)/4;case'volume':return c.volume;default:return c.close} }
-function aggregate(input:Candle[],target:number,chartTf:number,wait:boolean):Candle[] {
+function aggregate(input:Candle[],target:number,chartTf:number,gaps:boolean,wait:boolean):Candle[] {
   if(!target||target<=chartTf)return input
   const map=new Map<number,Candle>()
   for(const c of input){const t=time(c),bucket=Math.floor(t/target)*target,old=map.get(bucket);if(!old)map.set(bucket,{...c,time:bucket});else{old.high=Math.max(old.high,c.high);old.low=Math.min(old.low,c.low);old.close=c.close;old.volume+=c.volume}}
   let out=[...map.values()].sort((a,b)=>a.time-b.time)
-  if(!wait && out.length && target > chartTf) { const filled:Candle[]=[]; for(const candle of out){ const previous=filled[filled.length-1]; if(previous){ for(let t=time(previous)+target;t<time(candle);t+=target) filled.push({...previous,time:t,open:previous.close,high:previous.close,low:previous.close,close:previous.close,volume:0}) } filled.push(candle) } out=filled }
+  if(!gaps && out.length && target > chartTf) { const filled:Candle[]=[]; for(const candle of out){ const previous=filled[filled.length-1]; if(previous){ for(let t=time(previous)+target;t<time(candle);t+=target) filled.push({...previous,time:t,open:previous.close,high:previous.close,low:previous.close,close:previous.close,volume:0}) } filled.push(candle) } out=filled }
   if(wait&&out.length&&out[out.length-1].time+target>time(input[input.length-1])+chartTf)out.pop()
   return out
 }
@@ -165,7 +165,7 @@ function create(item:Settings,chart:IChartApi):Instance {
 function sync(item:Settings,chart:IChartApi){
   let inst=instances.get(item.id);if(!inst){inst=create(item,chart);instances.set(item.id,inst)}
   const chartSec=timeframeSeconds(props.timeframe)||60,target=item.inputs.timeframe==='chart'?chartSec:timeframeSeconds(item.inputs.timeframe)
-  const data=aggregate(props.candles,target,chartSec,item.inputs.waitForClose),visible=item.enabled&&item.visibility[group(props.timeframe)]
+  const data=aggregate(props.candles,target,chartSec,item.inputs.gaps,item.inputs.waitForClose),visible=item.enabled&&item.visibility[group(props.timeframe)]
   const rsi=calculate(data,item.inputs.length,item.inputs.source),ma=average(rsi,data,item.inputs.maType,item.inputs.maLength),bb=item.inputs.maType==='sma-bb'?bands(rsi,item.inputs.maLength,item.inputs.bbStdDev):{upper:[],lower:[]}
   inst.rsi.setData(visible&&item.style.showRsi?rsi:[])
   inst.ma.setData(visible&&item.style.showMa&&item.inputs.maType!=='none'?ma:[])
