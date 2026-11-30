@@ -145,10 +145,10 @@ function buildAppearanceFields(
     });
   }
 
-  if (hasStyleKey(factoryStyle, "showPriceLabels")) {
+  if (hasStyleKey(factoryStyle, "showPriceLabels") || RANGE_KINDS.has(kind) || kind === "info-line") {
     fields.push(booleanField("style.showPriceLabels", "نمایش برچسب قیمت"));
   }
-  if (hasStyleKey(factoryStyle, "showTime")) {
+  if (hasStyleKey(factoryStyle, "showTime") || RANGE_KINDS.has(kind) || kind === "info-line") {
     fields.push(booleanField("style.showTime", "نمایش زمان"));
   }
 
