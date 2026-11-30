@@ -5,7 +5,7 @@
       @toggle-focus="toggleFocus" @toggle-sidebar="toggleSidebar" />
     <div class="workspace-body">
       <LeftToolbar v-show="!focused" :inert="drawerOpen" />
-      <ChartView :grid="grid" :volume="volume" :hollow="hollow" :inert="drawerOpen" />
+      <ChartView v-model:grid="grid" :volume="volume" :hollow="hollow" :inert="drawerOpen" />
       <button v-if="sidebarOpen && compact && !focused" class="drawer-shade"
         type="button" aria-label="بستن دیده‌بان بازار" @click="sidebarOpen = false" />
       <RightSidebar v-show="sidebarOpen && !focused" :visible="sidebarOpen && !focused" @close="sidebarOpen = false"
