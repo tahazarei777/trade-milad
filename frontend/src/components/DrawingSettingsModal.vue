@@ -460,7 +460,7 @@ function save(): void {
   padding: 0;
   background: transparent;
   backdrop-filter: none;
-  pointer-events: none;
+  pointer-events: auto;
 }
 .settings-dialog {
   position: relative;
