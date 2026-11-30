@@ -85,6 +85,17 @@ const TOOL_ALIASES: Record<string, string> = {
   short_position: "short_position",
 };
 
+export function drawingKindFromToolId(toolId: string): string {
+  const aliases: Record<string, string> = {
+    line: "trend-line",
+    segment: "trend-line",
+    measure: "price-range",
+    date_price_range: "date-and-price-range",
+  };
+  const id = String(toolId ?? "").trim();
+  return aliases[id] ?? id.replace(/_/g, "-");
+}
+
 export function canonicalDrawingToolId(value: string): string {
   const normalized = String(value ?? "").trim().replace(/-/g, "_");
   return TOOL_ALIASES[normalized] ?? normalized;
