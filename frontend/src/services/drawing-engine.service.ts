@@ -546,7 +546,7 @@ export class DrawingEngineHost {
       style.vLevels = values.style.vLevels.map(level => ({ ...level }))
     }
 
-    let points = drawing.points.map(point => ({ ...point }))
+    let points: Drawing["points"] = drawing.points
 
     if (isLong || isShort) {
       const entryPrice = values.entryPrice
@@ -570,9 +570,10 @@ export class DrawingEngineHost {
         return
       }
 
-      points = points.map((point, index) => (
-        index < 2 ? { ...point, price: entryPrice } : point
-      ))
+      // The position point count is unchanged; the assertion preserves the library's tuple union.
+      points = drawing.points.map((point, index) => (
+        index < 2 ? { ...point, price: entryPrice } : { ...point }
+      )) as Drawing["points"]
       style.stopLevel = Math.abs(entryPrice - stopPrice)
       style.profitLevel = Math.abs(targetPrice - entryPrice)
       style.accountSize = values.accountSize
