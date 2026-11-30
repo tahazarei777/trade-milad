@@ -138,16 +138,16 @@ onBeforeUnmount(() => {
 .indicator-popover {
   position: absolute;
   z-index: 220;
-  top: calc(100% + 7px);
+  top: calc(100% + 5px);
   right: 0;
-  width: min(340px, calc(100vw - 20px));
+  width: min(360px, calc(100vw - 20px));
   max-height: min(72vh, 620px);
   overflow: auto;
   color: var(--tv-text-primary);
   background: var(--tv-surface);
   border: 1px solid var(--tv-border-color);
-  border-radius: 6px;
-  box-shadow: 0 8px 20px #05080e45;
+  border-radius: 5px;
+  box-shadow: 0 5px 14px #05080e35;
 }
 
 .popover-heading {
