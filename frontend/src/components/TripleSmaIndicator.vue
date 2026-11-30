@@ -75,10 +75,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { LineSeries, LineStyle } from 'lightweight-charts'
 import type { IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts'
 import type { Candle } from '../types'
+import { getCachedChartSettings, saveChartSettings, syncChartSettings } from '../services/chart-settings.service'
 import { useChartContextStore } from '../stores/chart_context_store'
 
 type Source = 'open' | 'high' | 'low' | 'close' | 'hl2' | 'hlc3' | 'ohlc4' | 'hlcc4' | 'volume'
@@ -329,6 +330,33 @@ watch(
   },
   { immediate: true, flush: 'post' },
 )
+watch(() => JSON.stringify(settings), () => {
+  void saveChartSettings('indicators:triple-sma', JSON.parse(JSON.stringify(settings)) as Settings[])
+    .catch(error => console.warn('[settings] Triple SMA sync queued for retry', error))
+}, { flush: 'post' })
+onMounted(async () => {
+  try {
+    await syncChartSettings((settingKey, document) => {
+      if (settingKey !== 'indicators:triple-sma' || !Array.isArray(document.settings)) return
+      const restored = (document.settings as Settings[]).map(item => {
+        const base = defaults(item.id || crypto.randomUUID())
+        return {
+          ...base,
+          ...item,
+          inputs: { lines: base.inputs.lines.map((line, index) => ({ ...line, ...(item.inputs?.lines?.[index] || {}) })) as Settings['inputs']['lines'] },
+          style: { ...base.style, ...item.style, lines: base.style.lines.map((line, index) => ({ ...line, ...(item.style?.lines?.[index] || {}) })) as Settings['style']['lines'] },
+          visibility: { ...base.visibility, ...item.visibility },
+        }
+      })
+      settings.splice(0, settings.length, ...restored)
+    })
+    if (!getCachedChartSettings<Settings[]>('indicators:triple-sma')) {
+      await saveChartSettings('indicators:triple-sma', JSON.parse(JSON.stringify(settings)) as Settings[])
+    }
+  } catch (error) {
+    console.warn('[settings] Triple SMA remote settings unavailable; local settings remain active', error)
+  }
+})
 onBeforeUnmount(() => {
   for (const id of [...instances.keys()]) removeSeries(id)
 })
