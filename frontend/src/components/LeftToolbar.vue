@@ -60,43 +60,66 @@
       </header>
 
       <div class="popover-content">
-        <button
-            v-for="item in selectedCategory.items"
-            :key="item.id"
-            class="category-item"
-            :class="{ active: isItemActive(item) }"
-            :disabled="!drawingPluginReady"
-            @click="handleCategoryItem(item)"
-        >
-          <span class="item-icon">{{ item.icon }}</span>
-
-          <span class="item-label">
-            {{ item.label }}
-          </span>
-
-          <span
-              v-if="item.kind === 'action' && item.action === 'toggle-keep-drawing'"
-              class="item-status"
+        <div v-for="item in selectedCategory.items" :key="item.id" class="category-item-row">
+          <button
+              class="category-item"
+              :class="{ active: isItemActive(item) }"
+              :disabled="!drawingPluginReady"
+              @click="handleCategoryItem(item)"
           >
-            {{ keepDrawing ? 'روشن' : 'خاموش' }}
-          </span>
+            <span class="item-icon">{{ item.icon }}</span>
 
-          <span
-              v-if="item.kind === 'action' && item.action === 'cycle-magnet'"
-              class="item-status"
-          >
-            {{ magnetLabel }}
-          </span>
+            <span class="item-label">
+              {{ item.label }}
+            </span>
 
-          <span
-              v-if="item.kind === 'action' && item.action === 'toggle-object-tree'"
-              class="item-status"
+            <span
+                v-if="item.kind === 'action' && item.action === 'toggle-keep-drawing'"
+                class="item-status"
+            >
+              {{ keepDrawing ? 'روشن' : 'خاموش' }}
+            </span>
+
+            <span
+                v-if="item.kind === 'action' && item.action === 'cycle-magnet'"
+                class="item-status"
+            >
+              {{ magnetLabel }}
+            </span>
+
+            <span
+                v-if="item.kind === 'action' && item.action === 'toggle-object-tree'"
+                class="item-status"
+            >
+              {{ objectTreeOpen ? 'باز' : 'بسته' }}
+            </span>
+          </button>
+
+          <button
+              v-if="item.kind === 'tool' && isPositionTool(item.id)"
+              class="category-settings-btn"
+              type="button"
+              title="تنظیمات پیش‌فرض این ابزار"
+              aria-label="تنظیمات پیش‌فرض این ابزار"
+              :disabled="!drawingPluginReady"
+              @click.stop="openToolSettings(item.id)"
           >
-            {{ objectTreeOpen ? 'باز' : 'بسته' }}
-          </span>
-        </button>
+            <UiIcon name="settings" :size="15" />
+          </button>
+        </div>
       </div>
     </div>
+
+    <DrawingSettingsModal
+        v-if="settingsDialog"
+        :visible="true"
+        :mode="settingsDialog.mode"
+        :tool-id="settingsDialog.toolId"
+        :direction="settingsDialog.direction"
+        :initial-values="settingsDialog.initialValues"
+        @close="settingsDialog = null"
+        @save="saveSettings"
+    />
 
   </aside>
 </template>
@@ -104,6 +127,8 @@
 <script setup lang="ts">
 import axios from 'axios'
 import UiIcon from './UiIcon.vue'
+import DrawingSettingsModal from './DrawingSettingsModal.vue'
+import { getPositionToolSettings, savePositionToolSettings, type PositionSettingsForm, type PositionToolId } from '../services/drawing-settings.service'
 
 import {computed, onBeforeUnmount, onMounted, ref, watch,} from 'vue'
 
@@ -375,6 +400,98 @@ const drawingPluginReady = ref(false)
 const keepDrawing = ref(false)
 const magnetMode = ref<'off' | 'weak' | 'strong'>('off')
 const objectTreeOpen = ref(false)
+
+
+interface SettingsDialogState {
+  mode: 'tool' | 'drawing'
+  toolId: PositionToolId
+  direction: 'long' | 'short'
+  drawingId?: string
+  initialValues: PositionSettingsForm
+}
+
+const settingsDialog = ref<SettingsDialogState | null>(null)
+
+function isPositionTool(toolId: string): toolId is PositionToolId {
+  return toolId === 'long_position' || toolId === 'short_position'
+}
+
+function openToolSettings(toolId: PositionToolId): void {
+  settingsDialog.value = {
+    mode: 'tool',
+    toolId,
+    direction: toolId === 'long_position' ? 'long' : 'short',
+    initialValues: getPositionToolSettings(toolId),
+  }
+  activeCategory.value = null
+}
+
+function handleDrawingSettingsRequest(event: Event): void {
+  const detail = (event as CustomEvent<{
+    drawing?: {
+      id: string
+      kind: string
+      points?: Array<{ time: number; price: number }>
+      style?: Record<string, any>
+    }
+  }>).detail
+  const drawing = detail?.drawing
+  if (!drawing || (drawing.kind !== 'long-position' && drawing.kind !== 'short-position')) return
+
+  const toolId: PositionToolId = drawing.kind === 'long-position' ? 'long_position' : 'short_position'
+  const direction = toolId === 'long_position' ? 'long' : 'short'
+  const defaults = getPositionToolSettings(toolId)
+  const entryPrice = Number(drawing.points?.[0]?.price)
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0) {
+    showNotification('تنظیمات موقعیت', 'قیمت ورود این شکل قابل خواندن نیست.', 'warning')
+    return
+  }
+
+  const stopLevel = Number(drawing.style?.stopLevel ?? entryPrice * defaults.stopPercent / 100)
+  const profitLevel = Number(drawing.style?.profitLevel ?? entryPrice * defaults.targetPercent / 100)
+  settingsDialog.value = {
+    mode: 'drawing',
+    toolId,
+    direction,
+    drawingId: drawing.id,
+    initialValues: {
+      ...defaults,
+      entryPrice,
+      stopPrice: direction === 'long' ? entryPrice - stopLevel : entryPrice + stopLevel,
+      targetPrice: direction === 'long' ? entryPrice + profitLevel : entryPrice - profitLevel,
+    },
+  }
+  activeCategory.value = null
+}
+
+function saveSettings(values: PositionSettingsForm): void {
+  const dialog = settingsDialog.value
+  if (!dialog) return
+
+  if (dialog.mode === 'tool') {
+    try {
+      savePositionToolSettings(dialog.toolId, values)
+      showNotification(
+        'تنظیمات ابزار',
+        'پیش‌فرض‌های این ابزار برای رسم موقعیت‌های جدید ذخیره شد.',
+        'success',
+      )
+    } catch (error) {
+      showNotification(
+        'ذخیره تنظیمات',
+        error instanceof Error ? error.message : 'ذخیره تنظیمات ناموفق بود.',
+        'error',
+      )
+      return
+    }
+  } else if (dialog.drawingId) {
+    window.dispatchEvent(new CustomEvent('trade:drawing-settings-apply', {
+      detail: { drawingId: dialog.drawingId, values },
+    }))
+  }
+
+  settingsDialog.value = null
+}
 
 const pendingDrawingTool = ref<string | null | undefined>(
     undefined,
@@ -968,6 +1085,7 @@ onMounted(async () => {
       'trade:drawing-controls-state',
       handleDrawingControlsState,
   )
+  window.addEventListener('trade:drawing-settings-request', handleDrawingSettingsRequest)
 
   window.addEventListener(
       'pointerdown',
@@ -998,6 +1116,7 @@ onBeforeUnmount(() => {
       'trade:drawing-controls-state',
       handleDrawingControlsState,
   )
+  window.removeEventListener('trade:drawing-settings-request', handleDrawingSettingsRequest)
 
   window.removeEventListener(
       'pointerdown',
@@ -1029,7 +1148,11 @@ onBeforeUnmount(() => {
 .category-popover { position: fixed; top: 59px; left: 54px; width: 250px; max-width: calc(100vw - 62px); max-height: calc(100dvh - 72px); display: flex; flex-direction: column; overflow: hidden; direction: rtl; background: var(--tv-surface); border: 1px solid #354054; border-radius: 8px; box-shadow: 0 12px 36px #05070c88; }
 .popover-header { min-height: 42px; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--tv-border-color); font-size: 13px; }
 .popover-content { padding: 5px; overflow: auto; }
-.category-item { width: 100%; min-height: 34px; display: flex; align-items: center; gap: 8px; padding: 4px 8px; color: #c1cada; text-align: right; font-size: 12px; border-radius: 4px; }
+.category-item-row { display: flex; align-items: center; gap: 4px; }
+.category-item { flex: 1; min-width: 0; min-height: 34px; display: flex; align-items: center; gap: 8px; padding: 4px 8px; color: #c1cada; text-align: right; font-size: 12px; border-radius: 4px; }
+.category-settings-btn { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--tv-border-color); border-radius: 5px; color: #9eabc0; background: #171d29; cursor: pointer; }
+.category-settings-btn:hover { color: var(--tv-accent); background: var(--tv-bg-hover); }
+.category-settings-btn:disabled { opacity: .45; cursor: not-allowed; }
 .category-item:hover { background: var(--tv-bg-hover); }
 .category-item.active { background: var(--tv-selected); color: var(--tv-accent); }
 .item-icon { min-width: 30px; text-align: center; color: #9faecc; font-size: 13px; }
