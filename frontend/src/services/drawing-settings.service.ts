@@ -185,6 +185,14 @@ export function saveDrawingToolSettings(
   }
 }
 
+export function getDrawingToolContentDefaults(toolIdOrKind: string): { text?: string; name?: string } {
+  const saved = readRecord(DRAWING_STORAGE_KEY)[canonicalDrawingToolId(toolIdOrKind)];
+  return {
+    ...(typeof saved?.text === "string" && saved.text ? { text: saved.text } : {}),
+    ...(typeof saved?.name === "string" && saved.name ? { name: saved.name } : {}),
+  };
+}
+
 export function buildDrawingSettingsForm(args: {
   toolId: string;
   kind: string;
