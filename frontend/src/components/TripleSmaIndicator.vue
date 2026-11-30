@@ -132,23 +132,42 @@ function defaults(id: string): Settings {
 function loadSettings(): Settings[] {
   try {
     const stored = JSON.parse(localStorage.getItem(storageKey) || '[]') as Settings[]
-    if (!Array.isArray(stored)) return []
-    return stored.map(item => {
-      const base = defaults(item.id || crypto.randomUUID())
-      return {
-        ...base,
-        ...item,
-        inputs: {
-          lines: base.inputs.lines.map((line, index) => ({ ...line, ...(item.inputs?.lines?.[index] || {}) })) as Settings['inputs']['lines'],
-        },
-        style: {
-          ...base.style,
-          ...item.style,
-          lines: base.style.lines.map((line, index) => ({ ...line, ...(item.style?.lines?.[index] || {}) })) as Settings['style']['lines'],
-        },
-        visibility: { ...base.visibility, ...item.visibility },
-      }
-    })
+    if (Array.isArray(stored) && stored.length) {
+      return stored.map(item => {
+        const base = defaults(item.id || crypto.randomUUID())
+        return {
+          ...base,
+          ...item,
+          inputs: {
+            lines: base.inputs.lines.map((line, index) => ({ ...line, ...(item.inputs?.lines?.[index] || {}) })) as Settings['inputs']['lines'],
+          },
+          style: {
+            ...base.style,
+            ...item.style,
+            lines: base.style.lines.map((line, index) => ({ ...line, ...(item.style?.lines?.[index] || {}) })) as Settings['style']['lines'],
+          },
+          visibility: { ...base.visibility, ...item.visibility },
+        }
+      })
+    }
+
+    // Migrate the former compact toolbar's three SMA lines into one editable instance.
+    const legacy = JSON.parse(localStorage.getItem('trade-milad-indicator-settings') || 'null') as {
+      sma?: Array<{ enabled?: boolean; period?: number; color?: string }>
+    } | null
+    if (!legacy?.sma?.some(line => line.enabled)) return []
+
+    const item = defaults(crypto.randomUUID())
+    item.inputs.lines = item.inputs.lines.map((line, index) => ({
+      ...line,
+      length: Math.max(1, Math.min(5000, Number(legacy.sma?.[index]?.period) || line.length)),
+    })) as Settings['inputs']['lines']
+    item.style.lines = item.style.lines.map((line, index) => ({
+      ...line,
+      visible: Boolean(legacy.sma?.[index]?.enabled),
+      color: legacy.sma?.[index]?.color || line.color,
+    })) as Settings['style']['lines']
+    return [item]
   } catch {
     return []
   }
