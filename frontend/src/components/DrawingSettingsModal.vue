@@ -52,6 +52,15 @@
             </select>
           </label>
 
+          <div v-if="isPosition" class="position-colors">
+            <div class="color-row">
+              <label class="color-field"><span>رنگ حد سود</span><input v-model="form.style.targetColor" type="color" /></label>
+              <label class="color-field"><span>رنگ حد ضرر</span><input v-model="form.style.stopColor" type="color" /></label>
+            </div>
+            <label class="field"><span>شفافیت حد سود ({{ form.style.targetTransparency }}٪)</span><input v-model.number="form.style.targetTransparency" type="range" min="0" max="100" step="1" /></label>
+            <label class="field"><span>شفافیت حد ضرر ({{ form.style.stopTransparency }}٪)</span><input v-model.number="form.style.stopTransparency" type="range" min="0" max="100" step="1" /></label>
+          </div>
+
           <div class="check-card">
             <label class="check-field">
               <input v-model="form.style.fillBackground" type="checkbox" />
@@ -85,6 +94,24 @@
           <label class="check-field"><input v-model="form.style.italic" type="checkbox" /><span>متن مورب</span></label>
           <label class="check-field"><input v-model="form.style.drawBorder" type="checkbox" /><span>نمایش حاشیه متن</span></label>
           <label class="check-field"><input v-model="form.style.wordWrap" type="checkbox" /><span>شکستن خودکار متن</span></label>
+          <label class="check-field"><input v-model="form.style.showText" type="checkbox" /><span>نمایش متن و برچسب‌های سطوح</span></label>
+          <label class="check-field"><input v-model="form.style.showPrices" type="checkbox" /><span>نمایش قیمت سطوح</span></label>
+          <label class="check-field"><input v-model="form.style.showCoeffs" type="checkbox" /><span>نمایش ضرایب سطوح</span></label>
+          <label class="check-field"><input v-model="form.style.reverse" type="checkbox" /><span>معکوس کردن ترتیب سطوح</span></label>
+          <label class="check-field"><input v-model="form.style.fibLevelsAsPercents" type="checkbox" /><span>نمایش درصدی سطوح فیبوناچی</span></label>
+          <label class="check-field"><input v-model="form.style.fibLevelsBasedOnLogScale" type="checkbox" /><span>محاسبه سطوح بر مبنای مقیاس لگاریتمی</span></label>
+          <label class="check-field"><input v-model="form.style.extendTop" type="checkbox" /><span>امتداد به بالای محدوده</span></label>
+          <label class="check-field"><input v-model="form.style.extendBottom" type="checkbox" /><span>امتداد به پایین محدوده</span></label>
+          <label class="check-field"><input v-model="form.style.showVolume" type="checkbox" /><span>نمایش حجم</span></label>
+          <label class="check-field"><input v-model="form.style.showWave" type="checkbox" /><span>نمایش خطوط موج</span></label>
+          <div v-if="Array.isArray(form.style.levels)" class="levels-editor">
+            <strong>تنظیم سطوح و ضرایب</strong>
+            <div v-for="(level, index) in form.style.levels" :key="index" class="level-row">
+              <label class="level-visible"><input v-model="level.visible" type="checkbox" /><span>{{ Number(level.coeff).toFixed(3) }}</span></label>
+              <input v-model.number="level.coeff" class="level-coeff" type="number" step="0.001" aria-label="ضریب سطح" />
+              <input v-model="level.color" class="level-color" type="color" aria-label="رنگ سطح" />
+            </div>
+          </div>
         </div>
 
         <div v-else class="settings-section">
@@ -247,6 +274,14 @@ function save(): void {
 .color-field{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#b9c4d5}
 .color-field input{width:42px;height:32px;border:1px solid #344057;border-radius:5px;background:#101622;padding:2px}
 .check-card,.risk-fields{display:grid;gap:12px;padding:12px;border:1px solid #303a4b;border-radius:8px;background:#121925}
+.position-colors{display:grid;gap:10px;padding:11px;border:1px solid #303a4b;border-radius:8px;background:#121925}
+.levels-editor{display:grid;gap:8px;padding:11px;border:1px solid #303a4b;border-radius:8px;background:#121925}
+.levels-editor>strong{font-size:12px;color:#e2bb44}
+.level-row{display:grid;grid-template-columns:1fr 72px 38px;align-items:center;gap:8px}
+.level-visible{display:flex;align-items:center;gap:7px;color:#b9c4d5;font-variant-numeric:tabular-nums}
+.level-visible input{accent-color:#d9a900}
+.level-coeff{min-width:0;width:100%;height:28px;box-sizing:border-box;padding:4px 6px;color:#e6edf7;background:#101622;border:1px solid #344057;border-radius:5px}
+.level-color{width:36px;height:28px;padding:2px;background:#101622;border:1px solid #344057;border-radius:5px}
 .risk-fields>strong{font-size:12px;color:#e2bb44}.check-field{display:flex;align-items:center;gap:9px;color:#b9c4d5}.check-field input{accent-color:#d9a900}
 .form-error{margin:12px 0 0;color:#ff858d;font-size:11px;line-height:1.7}
 .dialog-footer{display:flex;justify-content:flex-start;gap:8px;padding:12px 16px;border-top:1px solid #2b3444}
