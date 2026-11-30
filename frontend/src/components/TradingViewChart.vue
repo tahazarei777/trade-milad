@@ -28,10 +28,12 @@ import {
   createChart,
   CrosshairMode,
   LineStyle,
+  PriceScaleMode,
   HistogramSeries,
 } from 'lightweight-charts'
 
 import type { Candle } from '../types'
+import type { ChartAppearanceSettings } from '../types/chart-settings'
 
 import {
   attachPriceScaleControl,
@@ -48,6 +50,7 @@ interface Props {
   livePrice: number | null
   historyLoading: boolean
   historyExhausted: boolean
+  appearance: ChartAppearanceSettings
 }
 
 const props = defineProps<Props>()
@@ -94,6 +97,19 @@ let needsInitialRange = true
 
 const UP_COLOR = '#2cb69c'
 const DOWN_COLOR = '#f06476'
+
+function priceScaleMode(mode: ChartAppearanceSettings['priceScaleMode']): PriceScaleMode {
+  if (mode === 'logarithmic') return PriceScaleMode.Logarithmic
+  if (mode === 'percentage') return PriceScaleMode.Percentage
+  if (mode === 'indexedTo100') return PriceScaleMode.IndexedTo100
+  return PriceScaleMode.Normal
+}
+
+function crosshairMode(mode: ChartAppearanceSettings['crosshairMode']): CrosshairMode {
+  if (mode === 'magnet') return CrosshairMode.Magnet
+  if (mode === 'hidden') return CrosshairMode.Hidden
+  return CrosshairMode.Normal
+}
 const CLOSE_COLOR = '#787B86'
 
 function candleTime(candle: Candle): UTCTimestamp {
@@ -185,8 +201,8 @@ function updateLivePriceLine(): void {
     : true
 
   const candleColor = isBullish
-    ? UP_COLOR
-    : DOWN_COLOR
+    ? props.appearance.upColor
+    : props.appearance.downColor
 
   const labelColor = isLivePrice
     ? candleColor
@@ -424,35 +440,36 @@ function initializeChart(): void {
     layout: {
       background: {
         type: ColorType.Solid,
-        color: '#10141c',
+        color: props.appearance.backgroundColor,
       },
 
-      textColor: '#9ca8bc',
+      textColor: props.appearance.textColor,
       fontFamily: 'Roboto, Segoe UI, sans-serif',
       fontSize: 11,
     },
 
     grid: {
       vertLines: {
-        color: '#1e2531',
-        visible: props.grid,
+        color: props.appearance.gridColor,
+        visible: props.appearance.gridVisible,
       },
 
       horzLines: {
-        color: '#1e2531',
-        visible: props.grid,
+        color: props.appearance.gridColor,
+        visible: props.appearance.gridVisible,
       },
     },
 
     crosshair: {
-      mode: CrosshairMode.Normal,
-      vertLine: { color: '#7888a5', labelBackgroundColor: '#35415a' },
-      horzLine: { color: '#7888a5', labelBackgroundColor: '#35415a' },
+      mode: crosshairMode(props.appearance.crosshairMode),
+      vertLine: { color: props.appearance.crosshairColor, labelBackgroundColor: '#35415a' },
+      horzLine: { color: props.appearance.crosshairColor, labelBackgroundColor: '#35415a' },
     },
 
     rightPriceScale: {
       borderColor: '#2a3140',
       autoScale: true,
+      mode: priceScaleMode(props.appearance.priceScaleMode),
       scaleMargins: {
         top: 0.08,
         bottom: props.volume ? 0.24 : 0.08,
@@ -461,10 +478,10 @@ function initializeChart(): void {
 
     timeScale: {
       borderColor: '#2a3140',
-      timeVisible: true,
-      secondsVisible: false,
-      rightOffset: 5,
-      barSpacing: 7,
+      timeVisible: props.appearance.timeVisible,
+      secondsVisible: props.appearance.secondsVisible,
+      rightOffset: props.appearance.rightOffset,
+      barSpacing: props.appearance.barSpacing,
     },
 
     handleScroll: {
@@ -495,13 +512,13 @@ function initializeChart(): void {
   series = chart.addSeries(
     CandlestickSeries,
     {
-      upColor: props.hollow ? 'transparent' : UP_COLOR,
-      downColor: DOWN_COLOR,
+      upColor: props.hollow ? 'transparent' : props.appearance.upColor,
+      downColor: props.appearance.downColor,
       borderVisible: props.hollow,
-      borderUpColor: UP_COLOR,
-      borderDownColor: DOWN_COLOR,
-      wickUpColor: UP_COLOR,
-      wickDownColor: DOWN_COLOR,
+      borderUpColor: props.appearance.upColor,
+      borderDownColor: props.appearance.downColor,
+      wickUpColor: props.appearance.upColor,
+      wickDownColor: props.appearance.downColor,
 
       lastValueVisible: false,
       priceLineVisible: false,
@@ -571,7 +588,18 @@ watch(() => props.volume, visible => {
   series?.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: visible ? 0.24 : 0.08 } })
 })
 watch(() => props.grid, visible => chart?.applyOptions({ grid: { vertLines: { visible }, horzLines: { visible } } }))
-watch(() => props.hollow, hollow => series?.applyOptions({ upColor: hollow ? 'transparent' : UP_COLOR, borderVisible: hollow }))
+watch(() => props.hollow, hollow => series?.applyOptions({ upColor: hollow ? 'transparent' : props.appearance.upColor, borderVisible: hollow }))
+watch(() => props.appearance, appearance => {
+  chart?.applyOptions({
+    layout: { background: { type: ColorType.Solid, color: appearance.backgroundColor }, textColor: appearance.textColor },
+    grid: { vertLines: { color: appearance.gridColor, visible: appearance.gridVisible }, horzLines: { color: appearance.gridColor, visible: appearance.gridVisible } },
+    crosshair: { mode: crosshairMode(appearance.crosshairMode), vertLine: { color: appearance.crosshairColor }, horzLine: { color: appearance.crosshairColor } },
+    timeScale: { rightOffset: appearance.rightOffset, barSpacing: appearance.barSpacing, timeVisible: appearance.timeVisible, secondsVisible: appearance.secondsVisible },
+  })
+  chart?.priceScale('right').applyOptions({ mode: priceScaleMode(appearance.priceScaleMode) })
+  series?.applyOptions({ upColor: props.hollow ? 'transparent' : appearance.upColor, downColor: appearance.downColor, borderUpColor: appearance.upColor, borderDownColor: appearance.downColor, wickUpColor: appearance.upColor, wickDownColor: appearance.downColor })
+  updateLivePriceLine()
+}, { deep: true })
 
 defineExpose({
   resetView,
