@@ -213,7 +213,7 @@ h2 { font-size: 14px; font-weight: 650; margin: 0; }
 .list-body, .panel-slot { scrollbar-width: thin; scrollbar-color: #2a3446 transparent; }
 
 @media (max-width: 850px) {
-  .right-sidebar { position: absolute; right: 0; inset-block: 0; z-index: 120; width: min(330px, 92%); box-shadow: -10px 0 35px #05070c55; }
+  .right-sidebar { position: absolute; right: 0; inset-block: 0; z-index: 120; width: min(330px, 92%); box-shadow: -4px 0 12px #05070c30; }
   .side-scroll { overflow: auto; }
   .list-section, .panel-slot { flex: none; }
   .list-body { overflow: visible; }
