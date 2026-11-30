@@ -211,6 +211,7 @@ export class DrawingEngineHost {
     window.addEventListener('trade:drawing-action', this.onDrawingAction)
     window.addEventListener('trade:drawing-settings-apply', this.onDrawingSettingsApply)
     window.addEventListener('trade:drawing-settings-dismiss', this.onDrawingSettingsDismiss)
+    window.addEventListener('trade:drawing-object-action', this.onDrawingObjectAction)
     const updateSelectionPosition = () => this.scheduleSelectedDrawingSettingsPosition()
     this.chart.timeScale().subscribeVisibleTimeRangeChange(updateSelectionPosition)
     this.unsubscribers.push(() => this.chart.timeScale().unsubscribeVisibleTimeRangeChange(updateSelectionPosition))
@@ -335,7 +336,7 @@ export class DrawingEngineHost {
 
   private emitSelectedDrawingSettings(selectedIds: readonly string[]): void {
     if (!this.manager || selectedIds.length !== 1) {
-      window.dispatchEvent(new CustomEvent('trade:drawing-settings-close'))
+      window.dispatchEvent(new CustomEvent('trade:drawing-object-blur'))
       return
     }
 
@@ -345,7 +346,7 @@ export class DrawingEngineHost {
       return
     }
 
-    window.dispatchEvent(new CustomEvent('trade:drawing-settings-request', {
+    window.dispatchEvent(new CustomEvent('trade:drawing-object-focus', {
       detail: {
         drawing: {
           id: drawing.id,
@@ -413,7 +414,7 @@ export class DrawingEngineHost {
       } catch (error) {
         // Settings UI is optional; it must never break core drawing interactions.
         console.error('[drawing-settings] selection panel update failed', error)
-        window.dispatchEvent(new CustomEvent('trade:drawing-settings-close'))
+        window.dispatchEvent(new CustomEvent('trade:drawing-object-blur'))
       }
     })
   }
@@ -429,7 +430,7 @@ export class DrawingEngineHost {
       if (!drawing) return
 
       try {
-        window.dispatchEvent(new CustomEvent('trade:drawing-settings-position', {
+        window.dispatchEvent(new CustomEvent('trade:drawing-object-position', {
           detail: {
             drawingId: drawing.id,
             position: this.getDrawingSettingsAnchor(drawing),
@@ -439,6 +440,40 @@ export class DrawingEngineHost {
         console.debug('[drawing-settings] could not reposition selected panel', error)
       }
     })
+  }
+
+  private readonly onDrawingObjectAction = (event: Event): void => {
+    if (!this.manager) return
+
+    const detail = (event as CustomEvent<{
+      drawingId?: string
+      action?: 'delete' | 'hide' | 'toggle-lock'
+    }>).detail
+    const drawingId = detail?.drawingId
+    const action = detail?.action
+    if (!drawingId || !action || !this.manager.selection().includes(drawingId)) return
+
+    const drawing = this.manager.get(drawingId) as any
+    if (!drawing) return
+
+    switch (action) {
+      case 'delete':
+        this.manager.remove(drawingId)
+        break
+
+      case 'hide':
+        this.manager.setHidden(drawingId, true)
+        break
+
+      case 'toggle-lock':
+        this.manager.update({
+          ...drawing,
+          locked: !drawing.locked,
+        } as Drawing)
+        // Keep the action panel open and update its lock label/state.
+        this.emitSelectedDrawingSettings(this.manager.selection())
+        break
+    }
   }
 
   private readonly onDrawingSettingsDismiss = (event: Event): void => {
@@ -1105,6 +1140,7 @@ export class DrawingEngineHost {
     window.removeEventListener('trade:drawing-action', this.onDrawingAction)
     window.removeEventListener('trade:drawing-settings-apply', this.onDrawingSettingsApply)
     window.removeEventListener('trade:drawing-settings-dismiss', this.onDrawingSettingsDismiss)
+    window.removeEventListener('trade:drawing-object-action', this.onDrawingObjectAction)
     window.removeEventListener('keydown', this.onUndoRedoKey)
 
     if (this.persistTimer !== null) {
