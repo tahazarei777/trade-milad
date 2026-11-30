@@ -324,7 +324,7 @@ export async function saveDrawingToolSettingsToServer(
     writeRecord(PENDING_SETTINGS_SYNC_KEY, pending);
   } catch {
     writeRecord(PENDING_SETTINGS_SYNC_KEY, pending);
-    throw new Error("تنظیمات در مرورگر ذخیره شد، اما همگام‌سازی با بک‌اند انجام نشد. پس از برقراری اتصال، دوباره تلاش می‌شود.");
+    throw new Error("تنظیمات در مرورگر ذخیره شد، اما همگام‌سازی با بک‌اند انجام نشد. با راه‌اندازی دوباره برنامه، همگام‌سازی مجدداً تلاش می‌شود.");
   }
 }
 
