@@ -33,6 +33,12 @@ def _list_settings_sync() -> list[dict[str, Any]]:
 
 
 @sync_to_async(thread_sensitive=True)
+def _get_setting_sync(setting_key: str) -> dict[str, Any] | None:
+    item = ChartSetting.objects.filter(setting_key=setting_key).first()
+    return _serialize(item) if item is not None else None
+
+
+@sync_to_async(thread_sensitive=True)
 def _upsert_setting_sync(
     setting_key: str,
     schema_version: int,
@@ -62,8 +68,7 @@ async def get_chart_setting(
     key = setting_key.strip().lower()
     if not SETTING_KEY_PATTERN.fullmatch(key):
         raise HTTPException(status_code=422, detail="Invalid setting_key")
-    rows = await sync_to_async(_list_settings_sync, thread_sensitive=True)()
-    item = next((row for row in rows if row["setting_key"] == key), None)
+    item = await _get_setting_sync(key)
     if item is None:
         raise HTTPException(status_code=404, detail="Chart setting not found")
     return ChartSettingResponse(**item)
