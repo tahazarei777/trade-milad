@@ -20,7 +20,7 @@
           <button class="close" type="button" @click="cancelSettings">×</button>
         </header>
         <nav class="tabs">
-          <button v-for="tab in tabs" :key="tab.id" :class="{ active: activeTab === tab.id }" type="button" @click="activeTab = tab.id">{{ tab.label }}</button>
+          <button v-for="tab in tabs" :key="tab.id" :class="{ active: activeTab.value === tab.id }" type="button" @click="activeTab.value = tab.id">{{ tab.label }}</button>
         </nav>
 
         <div v-if="activeTab === 'inputs'" class="tab-content">
@@ -232,7 +232,7 @@ function createInstance(chart: IChartApi, item: Settings): Instance {
     crosshairMarkerVisible: true,
     title: item.style.showStatusLine ? `SMA ${index + 1}` : '',
     priceFormat: { type: 'price', precision: item.style.precision, minMove: 10 ** -item.style.precision },
-  })) as Settings['style']['lines'] extends never ? never : [Plot, Plot, Plot]
+  })) as [Plot, Plot, Plot]
   return { chart, lines }
 }
 function sync(item: Settings, chart: IChartApi): void {
