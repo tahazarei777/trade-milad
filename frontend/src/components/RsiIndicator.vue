@@ -63,10 +63,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { BaselineSeries, LineSeries, LineStyle, createSeriesMarkers } from 'lightweight-charts'
 import type { IChartApi, ISeriesApi, Time, UTCTimestamp } from 'lightweight-charts'
 import type { Candle } from '../types'
+import { getCachedChartSettings, saveChartSettings, syncChartSettings } from '../services/chart-settings.service'
 import { useChartContextStore } from '../stores/chart_context_store'
 
 type Source = 'open' | 'high' | 'low' | 'close' | 'hl2' | 'hlc3' | 'ohlc4' | 'hlcc4' | 'volume'
@@ -207,6 +208,27 @@ function applySettings(){editingId.value=null;editingSnapshot.value=''}
 function removeIndicator(id:string){remove(id);const i=settings.findIndex(x=>x.id===id);if(i>=0)settings.splice(i,1);if(editingId.value===id)cancelSettings()}
 function resetCurrent(){if(current.value)Object.assign(current.value,defaults(current.value.id))}
 watch(()=>[props.candles,props.revision,props.timeframe,context.chart,JSON.stringify(settings)],()=>{localStorage.setItem(key,JSON.stringify(settings));syncAll()},{immediate:true,flush:'post'})
+watch(() => JSON.stringify(settings), () => {
+  void saveChartSettings('indicators:rsi', JSON.parse(JSON.stringify(settings)) as Settings[])
+    .catch(error => console.warn('[settings] RSI sync queued for retry', error))
+}, { flush: 'post' })
+onMounted(async () => {
+  try {
+    await syncChartSettings((settingKey, document) => {
+      if (settingKey !== 'indicators:rsi' || !Array.isArray(document.settings)) return
+      const restored = (document.settings as Settings[]).map(item => {
+        const base = defaults(item.id || crypto.randomUUID())
+        return { ...base, ...item, inputs: { ...base.inputs, ...item.inputs }, style: { ...base.style, ...item.style }, visibility: { ...base.visibility, ...item.visibility } }
+      })
+      settings.splice(0, settings.length, ...restored)
+    })
+    if (!getCachedChartSettings<Settings[]>('indicators:rsi')) {
+      await saveChartSettings('indicators:rsi', JSON.parse(JSON.stringify(settings)) as Settings[])
+    }
+  } catch (error) {
+    console.warn('[settings] RSI remote settings unavailable; local settings remain active', error)
+  }
+})
 watch(()=>context.chart,chart=>{if(chart){instances.clear();syncAll()}},{flush:'post'})
 onBeforeUnmount(()=>[...instances.keys()].forEach(remove))
 </script>
