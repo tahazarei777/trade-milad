@@ -119,7 +119,7 @@
         :direction="settingsDialog.direction"
         :initial-values="settingsDialog.initialValues"
         :position="settingsDialog.position"
-        @close="settingsDialog = null"
+        @close="closeSettingsDialog"
         @save="saveSettings"
     />
 
@@ -476,6 +476,16 @@ function handleDrawingSettingsRequest(event: Event): void {
   }
 }
 
+function closeSettingsDialog(): void {
+  const dialog = settingsDialog.value
+  if (dialog?.mode === 'drawing' && dialog.drawingId) {
+    window.dispatchEvent(new CustomEvent('trade:drawing-settings-dismiss', {
+      detail: { drawingId: dialog.drawingId },
+    }))
+  }
+  settingsDialog.value = null
+}
+
 function handleDrawingSettingsPosition(event: Event): void {
   const detail = (event as CustomEvent<{
     drawingId?: string
@@ -517,6 +527,9 @@ function saveSettings(values: DrawingSettingsForm): void {
   } else if (dialog.drawingId) {
     window.dispatchEvent(new CustomEvent('trade:drawing-settings-apply', {
       detail: { drawingId: dialog.drawingId, values },
+    }))
+    window.dispatchEvent(new CustomEvent('trade:drawing-settings-dismiss', {
+      detail: { drawingId: dialog.drawingId },
     }))
   }
 
@@ -756,7 +769,10 @@ watch(drawingPluginReady, ready => {
 })
 
 function handleEscape(event: KeyboardEvent) {
-  if (event.key === 'Escape') activeCategory.value = null
+  if (event.key === 'Escape') {
+    activeCategory.value = null
+    if (settingsDialog.value) closeSettingsDialog()
+  }
 }
 
 function handleOutsidePointer(event: PointerEvent): void {
