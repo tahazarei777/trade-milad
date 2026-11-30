@@ -103,9 +103,10 @@ export async function saveChartSettings<T>(
  * documents. The callback lets the owning component merge the remote document
  * with its current schema defaults without coupling this service to UI state.
  */
-export async function syncChartSettings(
-  onRemote?: (key: string, document: ChartSettingsDocument) => void,
-): Promise<void> {
+const syncListeners = new Set<(key: string, document: ChartSettingsDocument) => void>()
+let syncInFlight: Promise<void> | null = null
+
+async function performChartSettingsSync(): Promise<void> {
   const response = await fetch(API, { headers: { Accept: "application/json" } })
   if (!response.ok) throw new Error(`Chart settings load failed (${response.status}).`)
   const payload = await response.json() as { settings?: ServerRow[] }
@@ -123,7 +124,7 @@ export async function syncChartSettings(
       settings: row.settings,
     }
     writeCache(key, document)
-    onRemote?.(key, document)
+    for (const listener of syncListeners) listener(key, document)
   }
 
   for (const key of Object.keys(pending)) {
@@ -138,4 +139,18 @@ export async function syncChartSettings(
   }
 
   localStorage.setItem(PENDING_KEY, JSON.stringify(pending))
+}
+
+
+export function syncChartSettings(
+  onRemote?: (key: string, document: ChartSettingsDocument) => void,
+): Promise<void> {
+  if (onRemote) syncListeners.add(onRemote)
+  if (!syncInFlight) {
+    syncInFlight = performChartSettingsSync().finally(() => {
+      syncInFlight = null
+      syncListeners.clear()
+    })
+  }
+  return syncInFlight
 }
