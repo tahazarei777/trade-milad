@@ -129,11 +129,20 @@ function buildAppearanceFields(
   ];
 
   if (hasStyleKey(factoryStyle, "fillBackground")) {
-    fields.push(
-      booleanField("style.fillBackground", "نمایش ناحیه داخلی"),
-      colorField("style.backgroundColor", "رنگ پس‌زمینه"),
-      { key: "style.transparency", label: "شفافیت پس‌زمینه", type: "opacity", min: 0, max: 100, step: 1 },
-    );
+    fields.push(booleanField("style.fillBackground", "نمایش ناحیه داخلی"));
+  }
+  if (hasStyleKey(factoryStyle, "backgroundColor")) {
+    fields.push(colorField("style.backgroundColor", "رنگ پس‌زمینه"));
+  }
+  if (hasStyleKey(factoryStyle, "transparency")) {
+    fields.push({
+      key: "style.transparency",
+      label: "شفافیت",
+      type: "opacity",
+      min: 0,
+      max: 100,
+      step: 1,
+    });
   }
 
   if (hasStyleKey(factoryStyle, "showPriceLabels")) {
