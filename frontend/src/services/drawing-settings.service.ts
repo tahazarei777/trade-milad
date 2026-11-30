@@ -1,3 +1,5 @@
+import { factoryStyleFor } from 'lightweight-charts-drawing'
+
 export type PositionToolId = "long_position" | "short_position";
 
 export interface PositionToolSettings {
@@ -217,13 +219,32 @@ export function buildDrawingSettingsForm(args: {
 }): DrawingSettingsForm {
   const key = canonicalDrawingToolId(args.toolId);
   const defaults = getDrawingToolStyleDefaults(key);
+  const factoryStyle = factoryStyleFor(args.kind as any);
   const style = {
+    ...factoryStyle,
+    color: "#f0b90b",
+    width: 2,
+    lineStyle: "solid",
     ...DEFAULT_DRAWING_STYLE,
     ...defaults,
     ...(args.mode === "drawing" ? args.drawing?.style ?? {} : {}),
   };
   const positionTool = isPositionTool(key);
   const position = positionTool ? getPositionToolSettings(key) : null;
+  if (position) {
+    Object.assign(style, {
+      stopColor: position.stopColor,
+      targetColor: position.targetColor,
+      stopTransparency: position.stopTransparency,
+      targetTransparency: position.targetTransparency,
+      accountSize: position.accountSize,
+      riskPercent: position.riskPercent,
+      leverage: position.leverage,
+      lotSize: position.lotSize,
+      showStats: position.showStats,
+      compactStats: position.compactStats,
+    });
+  }
   const entryPrice = Number(args.drawing?.points?.[0]?.price ?? 0);
   const stopLevel = Number(style.stopLevel ?? (entryPrice > 0 ? entryPrice * (position?.stopPercent ?? 0.5) / 100 : 0));
   const profitLevel = Number(style.profitLevel ?? (entryPrice > 0 ? entryPrice * (position?.targetPercent ?? 1) / 100 : 0));
