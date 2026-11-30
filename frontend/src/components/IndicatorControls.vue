@@ -50,9 +50,10 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import RsiIndicator from './RsiIndicator.vue'
 import TripleSmaIndicator from './TripleSmaIndicator.vue'
 import UiIcon from './UiIcon.vue'
+import type { Candle } from '../types'
 
 defineProps<{
-  candles: import('../types').Candle[]
+  candles: Candle[]
   revision: number
   timeframe: string
 }>()
