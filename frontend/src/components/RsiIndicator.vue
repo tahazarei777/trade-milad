@@ -105,7 +105,7 @@ const activeTab = reactive<{value:'inputs'|'style'|'visibility'}>({value:'inputs
 const editing = computed(() => editingId.value !== null)
 const current = computed(() => settings.find(x => x.id === editingId.value) || settings[0] || defaults(''))
 const timeframeSeconds = (tf:string):number => tf==='D'?86400:tf==='W'||tf==='1w'?604800:tf==='M'||tf==='1M'?2592000:(Number(tf.match(/^\d+/)?.[0]||0)*(tf.endsWith('m')?60:tf.endsWith('h')?3600:tf.endsWith('d')?86400:0))
-function group(tf:string):VisibilityKey { if(tf==='W')return 'weeks';if(tf==='M')return 'months';const s=timeframeSeconds(tf);if(!s)return 'seconds';if(s<3600)return 'minutes';if(s<86400)return 'hours';if(s<604800)return 'days';return 'weeks' }
+function group(tf:string):VisibilityKey { if(tf==='W'||tf==='1w')return 'weeks';if(tf==='M'||tf==='1M')return 'months';const s=timeframeSeconds(tf);if(!s)return 'seconds';if(s<3600)return 'minutes';if(s<86400)return 'hours';if(s<604800)return 'days';return 'weeks' }
 function time(c:Candle):UTCTimestamp { return Math.floor(c.time>1e10?c.time/1000:c.time) as UTCTimestamp }
 function source(c:Candle,s:Source):number { switch(s){case'open':return c.open;case'high':return c.high;case'low':return c.low;case'hl2':return(c.high+c.low)/2;case'hlc3':return(c.high+c.low+c.close)/3;case'ohlc4':return(c.open+c.high+c.low+c.close)/4;case'hlcc4':return(c.high+c.low+2*c.close)/4;case'volume':return c.volume;default:return c.close} }
 function aggregate(input:Candle[],target:number,chartTf:number,gaps:boolean,wait:boolean):Candle[] {
@@ -159,7 +159,8 @@ function create(item:Settings,chart:IChartApi):Instance {
   const lowerBand=chart.addSeries(LineSeries,{color:item.style.bbColor,lineWidth:item.style.bbWidth as 1|2|3,priceLineVisible:false,lastValueVisible:false,title:'Lower Bollinger Band'},pane)
   const levels=[rsi.createPriceLine({price:70,color:item.style.upperColor,lineWidth:1,lineStyle:lineStyle(item.style.upperLine),axisLabelVisible:true,title:'70'}),rsi.createPriceLine({price:50,color:item.style.middleColor,lineWidth:1,lineStyle:lineStyle(item.style.middleLine),axisLabelVisible:false,title:'50'}),rsi.createPriceLine({price:30,color:item.style.lowerColor,lineWidth:1,lineStyle:lineStyle(item.style.lowerLine),axisLabelVisible:true,title:'30'})]
   const markers=createSeriesMarkers(rsi,[])
-  rsi.priceScale().applyOptions({autoScale:true,scaleMargins:{top:0.02,bottom:0.02}})\n  chart.panes()[pane]?.setHeight(145)
+  rsi.priceScale().applyOptions({autoScale:true,scaleMargins:{top:0.02,bottom:0.02}})
+  chart.panes()[pane]?.setHeight(145)
   return{rsi,ma,upperBand,lowerBand,background,levels,markers}
 }
 function sync(item:Settings,chart:IChartApi){
