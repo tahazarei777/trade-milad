@@ -6,7 +6,7 @@
         type="button" title="نشانگر" aria-label="نشانگر"
         @click="selectDrawingTool(null)"
     >
-      <UiIcon name="crosshair" />
+      <UiIcon name="crosshair"/>
     </button>
 
     <div class="divider"></div>
@@ -20,7 +20,7 @@
         :disabled="!drawingPluginReady"
         @click="toggleCategory(category.id)"
     >
-      <UiIcon :name="category.id" />
+      <UiIcon :name="category.id"/>
     </button>
 
     <div v-if="otherPlugins.length" class="divider"></div>
@@ -35,16 +35,21 @@
         @click="togglePlugin(plugin)"
     >
       <span v-if="plugin.manifest.icon">{{ plugin.manifest.icon }}</span>
-      <UiIcon v-else name="plugin" />
+      <UiIcon v-else name="plugin"/>
     </button>
 
     <div v-if="loading" class="loading-dot">…</div>
 
-    <div class="spacer"></div><div class="divider"></div>
+    <div class="spacer"></div>
+    <div class="divider"></div>
     <button type="button" class="tool-btn" :disabled="!drawingPluginReady" :class="{ active: magnetMode !== 'off' }"
-      :title="'آهنربا · ' + magnetLabel" aria-label="حالت آهنربا" @click="dispatchDrawingAction('cycle-magnet')"><UiIcon name="magnet" /></button>
+            :title="'آهنربا · ' + magnetLabel" aria-label="حالت آهنربا" @click="dispatchDrawingAction('cycle-magnet')">
+      <UiIcon name="magnet"/>
+    </button>
     <button type="button" class="tool-btn" :disabled="!drawingPluginReady" :class="{ active: objectTreeOpen }"
-      title="مدیریت اشیاء" aria-label="مدیریت اشیاء" @click="dispatchDrawingAction('toggle-object-tree')"><UiIcon name="layers" /></button>
+            title="مدیریت اشیاء" aria-label="مدیریت اشیاء" @click="dispatchDrawingAction('toggle-object-tree')">
+      <UiIcon name="layers"/>
+    </button>
 
     <!-- Category Content -->
     <div
@@ -55,7 +60,7 @@
       <header class="popover-header">
         <strong>{{ selectedCategory.label }}</strong>
         <button class="icon-btn" type="button" aria-label="بستن ابزارها" @click="activeCategory = null">
-          <UiIcon name="close" :size="16" />
+          <UiIcon name="close" :size="16"/>
         </button>
       </header>
 
@@ -104,7 +109,7 @@
               :disabled="!drawingPluginReady"
               @click.stop="openToolSettings(item.id)"
           >
-            <UiIcon name="bookmark" :size="15" />
+            <UiIcon name="bookmark" :size="15"/>
           </button>
         </div>
       </div>
@@ -116,16 +121,14 @@
         :position="focusedDrawing.position"
         @action="handleDrawingObjectAction"
     />
-
     <DrawingSettingsModal
         v-if="settingsDialog"
-        :visible="true"
         :mode="settingsDialog.mode"
-        :tool-id="settingsDialog.toolId"
         :kind="settingsDialog.kind"
-        :direction="settingsDialog.direction"
+        :tool-label="settingsDialog.toolLabel"
         :initial-values="settingsDialog.initialValues"
-        :position="settingsDialog.position"
+        :saving="settingsDialog.saving"
+        :save-error="settingsDialog.saveError"
         @close="closeSettingsDialog"
         @save="saveSettings"
     />
@@ -138,8 +141,13 @@ import axios from 'axios'
 import UiIcon from './UiIcon.vue'
 import DrawingSettingsModal from './DrawingSettingsModal.vue'
 import DrawingObjectActions from './DrawingObjectActions.vue'
-import { buildDrawingSettingsForm, drawingKindFromToolId, saveDrawingToolSettingsToServer, type DrawingSettingsForm } from '../services/drawing-settings.service'
-
+import {
+  buildDrawingSettingsForm,
+  drawingKindFromToolId,
+  saveDrawingToolSettingsToServer,
+  type DrawingSettingsForm,
+} from '../services/drawing-settings.service'
+import type { Drawing, DrawingKind } from 'lightweight-charts-drawing'
 import {computed, onBeforeUnmount, onMounted, ref, watch,} from 'vue'
 
 import {type LoadedTool, loadPlugins, type PluginContext, tools,} from '../plugins/plugin_loader'
@@ -411,29 +419,23 @@ const keepDrawing = ref(false)
 const magnetMode = ref<'off' | 'weak' | 'strong'>('off')
 const objectTreeOpen = ref(false)
 
-
 interface SettingsDialogState {
   mode: 'tool' | 'drawing'
   toolId: string
-  kind: string
+  kind: DrawingKind
+  toolLabel: string
   direction: 'long' | 'short' | null
   drawingId?: string
   position?: { x: number; y: number }
   initialValues: DrawingSettingsForm
+  saving: boolean
+  saveError: string
 }
 
 const settingsDialog = ref<SettingsDialogState | null>(null)
 
 interface FocusedDrawingState {
-  drawing: {
-    id: string
-    kind: string
-    locked?: boolean
-    points?: Array<{ time: number | string; price: number }>
-    style?: Record<string, any>
-    text?: string
-    name?: string
-  }
+  drawing: Drawing
   position: { x: number; y: number }
 }
 
@@ -444,6 +446,9 @@ function openToolSettings(toolId: string): void {
   const canonicalToolId = toolId
   settingsDialog.value = {
     mode: 'tool',
+    toolLabel: toolId,
+    saving: false,
+    saveError: '',
     toolId: canonicalToolId,
     kind,
     direction: kind === 'long-position' ? 'long' : kind === 'short-position' ? 'short' : null,
@@ -451,6 +456,7 @@ function openToolSettings(toolId: string): void {
       toolId: canonicalToolId,
       kind,
       mode: 'tool',
+
     }),
   }
   activeCategory.value = null
@@ -458,16 +464,9 @@ function openToolSettings(toolId: string): void {
 
 function handleDrawingSettingsRequest(event: Event): void {
   const detail = (event as CustomEvent<{
-    drawing?: {
-      id: string
-      kind: string
-      points?: Array<{ time: number | string; price: number }>
-      style?: Record<string, any>
-      text?: string
-      name?: string
-    }
-    position?: { x: number; y: number }
-  }>).detail
+  drawing?: Drawing
+  position?: { x: number; y: number }
+}>).detail
   const drawing = detail?.drawing
   if (!drawing?.id || !drawing.kind) return
 
@@ -482,6 +481,9 @@ function handleDrawingSettingsRequest(event: Event): void {
     settingsDialog.value = {
       mode: 'drawing',
       toolId,
+      toolLabel: drawing.name || toolId,
+      saving: false,
+      saveError: '',
       kind: drawing.kind,
       direction: drawing.kind === 'long-position' ? 'long' : drawing.kind === 'short-position' ? 'short' : null,
       drawingId: drawing.id,
@@ -492,9 +494,9 @@ function handleDrawingSettingsRequest(event: Event): void {
   } catch (error) {
     console.error('[drawing-settings] could not open drawing settings', error)
     showNotification(
-      'تنظیمات ترسیم',
-      error instanceof Error ? error.message : 'باز کردن تنظیمات این شکل ناموفق بود.',
-      'error',
+        'تنظیمات ترسیم',
+        error instanceof Error ? error.message : 'باز کردن تنظیمات این شکل ناموفق بود.',
+        'error',
     )
   }
 }
@@ -503,7 +505,7 @@ function closeSettingsDialog(): void {
   const dialog = settingsDialog.value
   if (dialog?.mode === 'drawing' && dialog.drawingId) {
     window.dispatchEvent(new CustomEvent('trade:drawing-settings-dismiss', {
-      detail: { drawingId: dialog.drawingId },
+      detail: {drawingId: dialog.drawingId},
     }))
   }
   settingsDialog.value = null
@@ -517,8 +519,8 @@ function handleDrawingObjectFocus(event: Event): void {
   }
 
   focusedDrawing.value = {
-    drawing: { ...detail.drawing },
-    position: { ...detail.position },
+    drawing: {...detail.drawing},
+    position: {...detail.position},
   }
 }
 
@@ -532,13 +534,13 @@ function handleDrawingObjectPosition(event: Event): void {
   if (focusedDrawing.value?.drawing.id === detail.drawingId) {
     focusedDrawing.value = {
       ...focusedDrawing.value,
-      position: { ...detail.position },
+      position: {...detail.position},
     }
   }
 
   if (
-    settingsDialog.value?.mode === 'drawing' &&
-    settingsDialog.value.drawingId === detail.drawingId
+      settingsDialog.value?.mode === 'drawing' &&
+      settingsDialog.value.drawingId === detail.drawingId
   ) {
     settingsDialog.value = {
       ...settingsDialog.value,
@@ -581,7 +583,7 @@ function closeFocusedDrawingActions(): void {
   focusedDrawing.value = null
   if (!focused) return
   window.dispatchEvent(new CustomEvent('trade:drawing-settings-dismiss', {
-    detail: { drawingId: focused.drawing.id },
+    detail: {drawingId: focused.drawing.id},
   }))
 }
 
@@ -595,18 +597,18 @@ async function saveSettings(values: DrawingSettingsForm): Promise<void> {
       showNotification('تنظیمات ابزار', 'تنظیمات پیش‌فرض این ابزار در پایگاه داده ذخیره شد.', 'success')
     } catch (error) {
       showNotification(
-        'ذخیره تنظیمات',
-        error instanceof Error ? error.message : 'ذخیره تنظیمات ناموفق بود.',
-        'warning',
+          'ذخیره تنظیمات',
+          error instanceof Error ? error.message : 'ذخیره تنظیمات ناموفق بود.',
+          'warning',
       )
       return
     }
   } else if (dialog.drawingId) {
     window.dispatchEvent(new CustomEvent('trade:drawing-settings-apply', {
-      detail: { drawingId: dialog.drawingId, values },
+      detail: {drawingId: dialog.drawingId, values},
     }))
     window.dispatchEvent(new CustomEvent('trade:drawing-settings-dismiss', {
-      detail: { drawingId: dialog.drawingId },
+      detail: {drawingId: dialog.drawingId},
     }))
   }
 
@@ -858,16 +860,16 @@ function handleOutsidePointer(event: PointerEvent): void {
   if (!(target instanceof Element)) return
 
   if (
-    !target.closest('.category-popover') &&
-    !target.closest('.category-trigger')
+      !target.closest('.category-popover') &&
+      !target.closest('.category-trigger')
   ) {
     activeCategory.value = null
   }
 
   if (
-    focusedDrawing.value &&
-    !target.closest('.drawing-object-actions') &&
-    !target.closest('.tv-chart-container')
+      focusedDrawing.value &&
+      !target.closest('.drawing-object-actions') &&
+      !target.closest('.tv-chart-container')
   ) {
     closeFocusedDrawingActions()
   }
@@ -1272,34 +1274,205 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.left-toolbar { position: relative; z-index: 100; flex: none; width: 50px; display: flex; flex-direction: column; align-items: center; min-height: 0; gap: 3px; padding: 7px 0; background: var(--tv-bg-secondary); border-radius: 3px; overflow-y: auto; scrollbar-width: none; }
-.tool-btn { flex: none; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; color: var(--tv-text-primary); border-radius: 5px; }
-.tool-btn svg { width: 23px; height: 23px; }
-.tool-btn:hover { background: var(--tv-bg-hover); color: white; }
-.tool-btn.active { color: var(--tv-accent); background: var(--tv-selected); }
-.tool-btn:disabled { opacity: .45; }
-.category-trigger { position: relative; }
-.category-trigger::after { content: ''; position: absolute; right: 2px; bottom: 4px; border: 2px solid transparent; border-right-color: #67758e; border-bottom-color: #67758e; }
-.divider { width: 24px; height: 1px; margin: 3px 0; background: var(--tv-border-color); flex: none; }
-.spacer { flex: 1; min-height: 4px; }
-.loading-dot { color: var(--tv-text-secondary); font-size: 12px; }
-.category-popover { position: fixed; top: calc(var(--tv-header-height) + 6px); left: 54px; width: 250px; max-width: calc(100vw - 62px); max-height: calc(100dvh - 72px); display: flex; flex-direction: column; overflow: hidden; direction: rtl; background: var(--tv-surface); border: 1px solid #354054; border-radius: 8px; box-shadow: 0 12px 36px #05070c88; }
-.popover-header { min-height: 42px; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--tv-border-color); font-size: 13px; }
-.popover-content { padding: 5px; overflow: auto; }
-.category-item-row { display: flex; align-items: center; gap: 4px; }
-.category-item { flex: 1; min-width: 0; min-height: 34px; display: flex; align-items: center; gap: 8px; padding: 4px 8px; color: #c1cada; text-align: right; font-size: 12px; border-radius: 4px; }
-.category-settings-btn { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--tv-border-color); border-radius: 5px; color: #9eabc0; background: #171d29; cursor: pointer; }
-.category-settings-btn:hover { color: var(--tv-accent); background: var(--tv-bg-hover); }
-.category-settings-btn:disabled { opacity: .45; cursor: not-allowed; }
-.category-item:hover { background: var(--tv-bg-hover); }
-.category-item.active { background: var(--tv-selected); color: var(--tv-accent); }
-.item-icon { min-width: 30px; text-align: center; color: #9faecc; font-size: 13px; }
-.item-label { flex: 1; }
-.item-status { color: var(--tv-text-secondary); font-size: 10px; }
+.left-toolbar {
+  position: relative;
+  z-index: 100;
+  flex: none;
+  width: 50px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+  gap: 3px;
+  padding: 7px 0;
+  background: var(--tv-bg-secondary);
+  border-radius: 3px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.tool-btn {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--tv-text-primary);
+  border-radius: 5px;
+}
+
+.tool-btn svg {
+  width: 23px;
+  height: 23px;
+}
+
+.tool-btn:hover {
+  background: var(--tv-bg-hover);
+  color: white;
+}
+
+.tool-btn.active {
+  color: var(--tv-accent);
+  background: var(--tv-selected);
+}
+
+.tool-btn:disabled {
+  opacity: .45;
+}
+
+.category-trigger {
+  position: relative;
+}
+
+.category-trigger::after {
+  content: '';
+  position: absolute;
+  right: 2px;
+  bottom: 4px;
+  border: 2px solid transparent;
+  border-right-color: #67758e;
+  border-bottom-color: #67758e;
+}
+
+.divider {
+  width: 24px;
+  height: 1px;
+  margin: 3px 0;
+  background: var(--tv-border-color);
+  flex: none;
+}
+
+.spacer {
+  flex: 1;
+  min-height: 4px;
+}
+
+.loading-dot {
+  color: var(--tv-text-secondary);
+  font-size: 12px;
+}
+
+.category-popover {
+  position: fixed;
+  top: calc(var(--tv-header-height) + 6px);
+  left: 54px;
+  width: 250px;
+  max-width: calc(100vw - 62px);
+  max-height: calc(100dvh - 72px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  direction: rtl;
+  background: var(--tv-surface);
+  border: 1px solid #354054;
+  border-radius: 8px;
+  box-shadow: 0 12px 36px #05070c88;
+}
+
+.popover-header {
+  min-height: 42px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--tv-border-color);
+  font-size: 13px;
+}
+
+.popover-content {
+  padding: 5px;
+  overflow: auto;
+}
+
+.category-item-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.category-item {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  color: #c1cada;
+  text-align: right;
+  font-size: 12px;
+  border-radius: 4px;
+}
+
+.category-settings-btn {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--tv-border-color);
+  border-radius: 5px;
+  color: #9eabc0;
+  background: #171d29;
+  cursor: pointer;
+}
+
+.category-settings-btn:hover {
+  color: var(--tv-accent);
+  background: var(--tv-bg-hover);
+}
+
+.category-settings-btn:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.category-item:hover {
+  background: var(--tv-bg-hover);
+}
+
+.category-item.active {
+  background: var(--tv-selected);
+  color: var(--tv-accent);
+}
+
+.item-icon {
+  min-width: 30px;
+  text-align: center;
+  color: #9faecc;
+  font-size: 13px;
+}
+
+.item-label {
+  flex: 1;
+}
+
+.item-status {
+  color: var(--tv-text-secondary);
+  font-size: 10px;
+}
+
 @media (max-width: 590px) {
-  .left-toolbar { width: 39px; padding-block: 4px; gap: 2px; }
-  .tool-btn { width: 31px; height: 33px; }
-  .tool-btn svg { width: 18px; height: 18px; }
-  .category-popover { top: 52px; left: 42px; }
+  .left-toolbar {
+    width: 39px;
+    padding-block: 4px;
+    gap: 2px;
+  }
+
+  .tool-btn {
+    width: 31px;
+    height: 33px;
+  }
+
+  .tool-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .category-popover {
+    top: 52px;
+    left: 42px;
+  }
 }
 </style>
