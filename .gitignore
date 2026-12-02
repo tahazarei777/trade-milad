@@ -9,6 +9,7 @@ venv/
 env/
 ENV/
 .trade-build
+release
 # Python cache
 __pycache__/
 *.py[cod]
