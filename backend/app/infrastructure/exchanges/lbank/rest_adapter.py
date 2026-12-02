@@ -12,12 +12,15 @@ from app.domain.value_objects.timeframe import (
     shift_timeframe_time,
 )
 from app.infrastructure.exchanges.lbank.mappers import (
+    BEIJING_TZ,
     LBankMappingError,
     get_rest_timeframe,
     normalize_symbol,
     rest_response_to_candles,
     rest_row_open_time,
 )
+
+UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 class LBankRestError(Exception):
@@ -237,8 +240,8 @@ class LBankRestAdapter:
             end_time: datetime | None = None,
     ) -> list[Candle]:
         """
-        Fetch historical candles using forward pagination.
-        Supports fixed and calendar-based timeframes.
+        Fetch candles in ascending order, including the current candle if available.
+        Without a start time, request the window ending at end_time or now.
         """
 
         if (
@@ -287,28 +290,30 @@ class LBankRestAdapter:
                 "start_time cannot be after end_time"
             )
 
+        now = datetime.now(timezone.utc)
+        end = min(normalized_end, now) if normalized_end is not None else now
+        window_size = limit
+        if normalized_start is None and normalized_end is None and limit < self.MAX_PAGE_SIZE:
+            # Keep one older candle available when the current bucket has no data yet.
+            window_size += 1
+
         if normalized_start is not None:
             cursor = normalized_start
-
-        elif normalized_end is not None:
-            cursor = shift_timeframe_time(
-                normalized_end,
-                timeframe,
-                -(limit - 1),
-            )
-
         else:
+            # LBank rounds the anchor down to the candle containing it.
             cursor = shift_timeframe_time(
-                datetime.now(timezone.utc),
+                end,
                 timeframe,
-                -limit,
+                -(window_size - 1),
+                calendar_zone=BEIJING_TZ,
             )
 
+        cursor = max(cursor, UNIX_EPOCH)
         candles_by_time: dict[datetime, Candle] = {}
 
-        while len(candles_by_time) < limit:
+        while cursor <= end and len(candles_by_time) < limit:
 
-            remaining = limit - len(candles_by_time)
+            remaining = window_size - len(candles_by_time)
 
             page_size = min(
                 remaining,
@@ -333,39 +338,28 @@ class LBankRestAdapter:
                     continue
 
                 if (
-                        normalized_end is not None
-                        and candle.open_time > normalized_end
+                        candle.open_time > end
                 ):
-                    continue
+                    break
 
                 candles_by_time[candle.open_time] = candle
 
-            last_time = max(
-                candle.open_time
-                for candle in page
-            )
-
             next_cursor = shift_timeframe_time(
-                last_time,
+                page[-1].open_time,
                 timeframe,
-                1,
+                calendar_zone=BEIJING_TZ,
             )
 
             if next_cursor <= cursor:
-                break
+                raise LBankPaginationError("LBank historical pagination did not advance")
 
             cursor = next_cursor
 
-            if (
-                    normalized_end is not None
-                    and cursor > normalized_end
-            ):
-                break
-
-        return sorted(
+        candles = sorted(
             candles_by_time.values(),
             key=lambda candle: candle.open_time,
-        )[:limit]
+        )
+        return candles[-limit:] if normalized_start is None else candles[:limit]
 
     @staticmethod
     def _validate_response(
@@ -470,10 +464,7 @@ class LBankRestAdapter:
         )
 
         if start is None:
-            start = datetime.fromtimestamp(
-                0,
-                tz=timezone.utc,
-            )
+            start = UNIX_EPOCH
 
         if end is None:
             end = datetime.now(timezone.utc)
@@ -518,7 +509,7 @@ class LBankRestAdapter:
             next_cursor = shift_timeframe_time(
                 latest_raw_time,
                 timeframe,
-                1,
+                calendar_zone=BEIJING_TZ,
             )
 
             if next_cursor <= cursor:

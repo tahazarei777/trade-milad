@@ -18,6 +18,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.infrastructure.exchanges.lbank.rest_adapter import LBankRestAdapter
 from app.infrastructure.exchanges.lbank.websocket_adapter import (
     LBankWebSocketAdapter,
 )
@@ -54,16 +55,17 @@ async def lifespan(app: FastAPI):
         adapter=adapter,
     )
 
-    app.state.market_stream_manager = manager
+    async with LBankRestAdapter() as market_rest:
+        app.state.market_rest = market_rest
+        app.state.market_stream_manager = manager
 
-    logger.info("Trade application started.")
+        logger.info("Trade application started.")
 
-    try:
-        yield
-
-    finally:
-        await manager.close()
-        logger.info("Trade application stopped.")
+        try:
+            yield
+        finally:
+            await manager.close()
+            logger.info("Trade application stopped.")
 
 
 app = FastAPI(

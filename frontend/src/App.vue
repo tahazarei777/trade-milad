@@ -2,7 +2,7 @@
   <main class="workspace" :class="{ focused }" @keydown.esc="leaveFocus">
     <TopNavbar v-model:grid="appearance.gridVisible" v-model:volume="volume" v-model:chart-style="chartStyle"
       v-model:heatmap="heatmap" :focused="focused" :can-export="!!chartView?.candle" :replaying="!!chartView?.replaying"
-      :can-replay="!!chartView?.canReplay" :indicator-candles="chartView?.plottedCandles ?? []" @replay="chartView?.toggleReplay()"
+      :can-replay="!!chartView?.canReplay" :indicator-feed="chartView?.indicatorFeed" @replay="chartView?.toggleReplay()"
       @toggle-focus="toggleFocus" @snapshot="chartView?.downloadSnapshot()">
       <ChartAppearanceSettings v-model="appearance" />
     </TopNavbar>

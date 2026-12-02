@@ -7,6 +7,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from enum import Enum
 from typing import Any, TypeAlias
 
 import websockets
@@ -26,7 +27,14 @@ from app.infrastructure.exchanges.lbank.tick_mapper import (
 )
 
 logger = logging.getLogger(__name__)
-MarketEvent: TypeAlias = Candle | MarketPrice
+
+
+class MarketStreamStatus(Enum):
+    CONNECTED = "connected"
+    RECONNECTING = "reconnecting"
+
+
+MarketEvent: TypeAlias = Candle | MarketPrice | MarketStreamStatus
 
 
 class LBankWebSocketError(Exception):
@@ -34,9 +42,9 @@ class LBankWebSocketError(Exception):
 
 
 DEFAULT_WS_URLS = [
+    "wss://api.lbank.info/ws/V2/",
     "wss://www.lbkex.net/ws/V2/",
     "wss://api.lbkex.com/ws/V2/",
-    "wss://api.lbank.info/ws/V2/",
 ]
 
 
@@ -74,7 +82,6 @@ class LBankWebSocketAdapter:
         self.reconnect_max = reconnect_max
         self.open_timeout = open_timeout
         self.proxy = proxy if proxy is not None else os.getenv("LBANK_WS_PROXY")
-        self._url_index = 0
 
     async def stream_candles(
         self,
@@ -99,7 +106,7 @@ class LBankWebSocketAdapter:
         lbank_timeframe = get_websocket_timeframe(timeframe)
 
         delay = self.reconnect_initial
-        last_candle: Candle | None = None
+        url_index = 0
 
         subscriptions = (
             {
@@ -117,7 +124,7 @@ class LBankWebSocketAdapter:
 
         while True:
             connected_at: float | None = None
-            url = self.urls[self._url_index % len(self.urls)]
+            url = self.urls[url_index % len(self.urls)]
 
             try:
                 logger.info(
@@ -145,6 +152,7 @@ class LBankWebSocketAdapter:
                 async with websockets.connect(url, **connect_kwargs) as connection:
                     self.url = url
                     connected_at = asyncio.get_running_loop().time()
+                    last_candle: Candle | None = None
 
                     for subscription in subscriptions:
                         await connection.send(json.dumps(subscription))
@@ -207,8 +215,6 @@ class LBankWebSocketAdapter:
                             logger.warning("Ignoring invalid LBank kbar: %s", exc)
                             continue
 
-                        candle = replace(candle, is_closed=False)
-
                         if last_candle is None:
                             last_candle = candle
                             yield candle
@@ -227,7 +233,8 @@ class LBankWebSocketAdapter:
                             yield candle
                             continue
 
-                        yield replace(last_candle, is_closed=True)
+                        if not last_candle.is_closed:
+                            yield replace(last_candle, is_closed=True)
                         last_candle = candle
                         yield candle
 
@@ -244,7 +251,7 @@ class LBankWebSocketAdapter:
                     timeframe.value,
                     exc,
                 )
-                self._url_index += 1
+                url_index += 1
             except (TimeoutError, OSError, WebSocketException) as exc:
                 logger.warning(
                     "LBank WS connection failed (%s): %s %s — %s",
@@ -253,15 +260,16 @@ class LBankWebSocketAdapter:
                     timeframe.value,
                     exc,
                 )
-                self._url_index += 1
+                url_index += 1
             except Exception:
                 logger.exception(
                     "Unexpected LBank WebSocket error: %s %s",
                     symbol,
                     timeframe.value,
                 )
-                self._url_index += 1
+                url_index += 1
 
+            yield MarketStreamStatus.RECONNECTING
             uptime = (
                 asyncio.get_running_loop().time() - connected_at
                 if connected_at is not None

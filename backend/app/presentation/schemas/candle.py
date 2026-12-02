@@ -1,6 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
+from app.domain.entities.candle import Candle
 from pydantic import BaseModel, Field
 
 
@@ -22,6 +23,11 @@ def _to_float(value: Decimal | int | float) -> float:
     return float(value)
 
 
+class CandlePriceRange(BaseModel):
+    high: float
+    low: float
+
+
 class CandleRead(BaseModel):
     time: int
     open: float
@@ -30,9 +36,14 @@ class CandleRead(BaseModel):
     close: float
     volume: float
     is_closed: bool
+    reported_range: CandlePriceRange | None = None
 
     @classmethod
-    def from_domain(cls, candle) -> "CandleRead":
+    def from_domain(cls, candle: Candle) -> "CandleRead":
+        reported_range = None
+        if candle.reported_range is not None:
+            high, low = candle.reported_range
+            reported_range = CandlePriceRange(high=_to_float(high), low=_to_float(low))
         return cls(
             time=_to_unix_seconds(candle.open_time),
             open=_to_float(candle.open),
@@ -41,6 +52,7 @@ class CandleRead(BaseModel):
             close=_to_float(candle.close),
             volume=_to_float(candle.volume),
             is_closed=candle.is_closed,
+            reported_range=reported_range,
         )
 
 

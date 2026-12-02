@@ -6,19 +6,6 @@ import { type MarketConnectionStatus, MarketWebSocketClient } from '../services/
 
 const MAX_HISTORY_PAGE_SIZE = 2000
 
-const FIXED_TIMEFRAME_MS: Record<string, number> = {
-  '1m': 60_000,
-  '5m': 300_000,
-  '15m': 900_000,
-  '30m': 1_800_000,
-  '1h': 3_600_000,
-  '4h': 14_400_000,
-  '8h': 28_800_000,
-  '12h': 43_200_000,
-  '1d': 86_400_000,
-  '1w': 604_800_000,
-}
-
 function extractError(error: unknown): string {
   const err = error as { response?: { data?: { detail?: string } }; message?: string }
   return err.response?.data?.detail ?? err.message ?? String(error)
@@ -40,74 +27,11 @@ function normalizeCandles(input: Candle[]): Candle[] {
 
 function mergeCandles(historical: Candle[], current: Candle[]): Candle[] {
   const merged = new Map<number, Candle>()
-  for (const candle of historical) merged.set(candle.time, candle)
   for (const candle of current) merged.set(candle.time, candle)
+  for (const candle of historical) {
+    if (candle.is_closed || !merged.has(candle.time)) merged.set(candle.time, candle)
+  }
   return Array.from(merged.values()).sort((a, b) => a.time - b.time)
-}
-
-/**
- * Candle.time is Unix seconds; MarketPrice.timestamp is Unix milliseconds.
- * Calendar intervals are calculated in UTC to match the backend's candle times.
- */
-function getCandleRangeMs(
-  candle: Candle,
-  currentTimeframe: string,
-): { start: number; end: number } | null {
-  const start = candle.time * 1000
-  if (!Number.isFinite(start) || start <= 0) return null
-
-  const fixedDuration = FIXED_TIMEFRAME_MS[currentTimeframe]
-  if (fixedDuration) {
-    return { start, end: start + fixedDuration }
-  }
-
-  const date = new Date(start)
-  if (currentTimeframe === '1M') {
-    return {
-      start,
-      end: Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1),
-    }
-  }
-  if (currentTimeframe === '1y') {
-    return {
-      start,
-      end: Date.UTC(date.getUTCFullYear() + 1, 0, 1),
-    }
-  }
-
-  return null
-}
-
-/**
- * Apply an exchange tick to the active candle without changing its open or volume.
- * The exchange's tick volume is a rolling market statistic, not candle volume.
- */
-function applyLivePriceToCandle(
-  candle: Candle,
-  price: MarketPrice | null,
-  currentTimeframe: string,
-): Candle {
-  if (!price || candle.is_closed) return candle
-
-  const range = getCandleRangeMs(candle, currentTimeframe)
-  if (!range || price.timestamp < range.start || price.timestamp >= range.end) {
-    return candle
-  }
-
-  const high = Math.max(candle.high, candle.open, price.price)
-  const low = Math.min(candle.low, candle.open, price.price)
-  const close = price.price
-
-  if (high === candle.high && low === candle.low && close === candle.close) {
-    return candle
-  }
-
-  return {
-    ...candle,
-    high,
-    low,
-    close,
-  }
 }
 
 export const useMarketStore = defineStore('market', () => {
@@ -136,7 +60,8 @@ export const useMarketStore = defineStore('market', () => {
   const newestLoadedTime = computed(() => candles.value[candles.value.length - 1]?.time ?? null)
   const hasMoreHistory = computed(() => !historyExhausted.value)
   let websocketClient: MarketWebSocketClient | null = null
-  let loadRequestId = 0
+  let marketRequests = new AbortController()
+  let historyRefresh: AbortController | null = null
 
   function notifyInPlaceCandleChange(): void {
     candleRevision.value += 1
@@ -152,12 +77,7 @@ export const useMarketStore = defineStore('market', () => {
     }
   }
 
-  function upsertCandle(incomingCandle: Candle): void {
-    const candle = applyLivePriceToCandle(
-      incomingCandle,
-      livePrice.value,
-      timeframe.value,
-    )
+  function upsertCandle(candle: Candle): void {
     const current = candles.value
     const lastIndex = current.length - 1
     const last = current[lastIndex]
@@ -169,6 +89,7 @@ export const useMarketStore = defineStore('market', () => {
     }
 
     if (candle.time === last.time) {
+      if (last.is_closed && !candle.is_closed) return
       current[lastIndex] = candle
       notifyInPlaceCandleChange()
       source.value = 'lbank'
@@ -188,6 +109,7 @@ export const useMarketStore = defineStore('market', () => {
       const middle = Math.floor((low + high) / 2)
       const middleTime = current[middle].time
       if (middleTime === candle.time) {
+        if (current[middle].is_closed && !candle.is_closed) return
         const updated = [...current]
         updated[middle] = candle
         candles.value = updated
@@ -215,21 +137,6 @@ export const useMarketStore = defineStore('market', () => {
     const currentPrice = livePrice.value
     if (currentPrice && price.timestamp < currentPrice.timestamp) return
     livePrice.value = price
-
-    const currentCandles = candles.value
-    const lastIndex = currentCandles.length - 1
-    const lastCandle = currentCandles[lastIndex]
-    if (!lastCandle) return
-
-    const updatedCandle = applyLivePriceToCandle(
-      lastCandle,
-      price,
-      timeframe.value,
-    )
-    if (updatedCandle === lastCandle) return
-
-    currentCandles[lastIndex] = updatedCandle
-    notifyInPlaceCandleChange()
   }
 
   async function loadSymbols(): Promise<void> {
@@ -249,9 +156,12 @@ export const useMarketStore = defineStore('market', () => {
 
   async function load(): Promise<void> {
     const wasLive = websocketClient !== null
-    if (wasLive) stopLive()
-    const requestId = ++loadRequestId
+    stopLive()
+    marketRequests.abort()
+    marketRequests = new AbortController()
+    const { signal } = marketRequests
     loading.value = true
+    syncing.value = false
     error.value = null
     historyError.value = null
     historyLoading.value = false
@@ -261,16 +171,16 @@ export const useMarketStore = defineStore('market', () => {
     livePrice.value = null
 
     try {
-      const result = await fetchCandles(getParams())
-      if (requestId !== loadRequestId) return
+      const result = await fetchCandles(getParams(), signal)
+      if (signal.aborted) return
       candles.value = normalizeCandles(result.candles)
       source.value = 'lbank'
     } catch (e) {
-      if (requestId !== loadRequestId) return
+      if (signal.aborted) return
       error.value = extractError(e)
       candles.value = []
     } finally {
-      if (requestId === loadRequestId) {
+      if (!signal.aborted) {
         loading.value = false
         if (wasLive) startLive()
       }
@@ -284,7 +194,7 @@ export const useMarketStore = defineStore('market', () => {
       historyExhausted.value = true
       return
     }
-    const requestId = loadRequestId
+    const { signal } = marketRequests
     const pageSize = Math.min(Math.max(1, limit.value), MAX_HISTORY_PAGE_SIZE)
     historyLoading.value = true
     historyError.value = null
@@ -296,8 +206,8 @@ export const useMarketStore = defineStore('market', () => {
         timeframe: timeframe.value,
         before,
         limit: pageSize,
-      })
-      if (requestId !== loadRequestId) return
+      }, signal)
+      if (signal.aborted) return
       const older = normalizeCandles(result.candles).filter(candle => candle.time < before)
       if (older.length === 0) {
         historyExhausted.value = true
@@ -312,41 +222,47 @@ export const useMarketStore = defineStore('market', () => {
       }
       candles.value = mergeCandles(newCandles, current)
       source.value = 'lbank'
-      if (older.length < pageSize) historyExhausted.value = true
       const newOldest = candles.value[0]?.time
       if (newOldest === undefined || newOldest >= before) historyExhausted.value = true
     } catch (e) {
-      if (requestId !== loadRequestId) return
+      if (signal.aborted) return
       historyError.value = extractError(e)
     } finally {
-      if (requestId === loadRequestId) historyLoading.value = false
+      if (!signal.aborted) historyLoading.value = false
     }
   }
 
   async function refreshHistory(): Promise<void> {
-    const requestId = loadRequestId
+    historyRefresh?.abort()
+    const request = new AbortController()
+    historyRefresh = request
+    const { signal } = request
     try {
-      const result = await fetchCandles(getParams())
-      if (requestId !== loadRequestId) return
-      candles.value = mergeCandles(result.candles, candles.value)
+      const result = await fetchCandles(getParams(), signal)
+      if (signal.aborted) return
+      candles.value = mergeCandles(normalizeCandles(result.candles), candles.value)
       source.value = 'lbank'
     } catch (e) {
-      if (requestId !== loadRequestId) return
+      if (signal.aborted) return
       connectionError.value = extractError(e)
+    } finally {
+      if (historyRefresh === request) historyRefresh = null
     }
   }
 
   async function sync(): Promise<void> {
+    const { signal } = marketRequests
     syncing.value = true
     error.value = null
     try {
-      const result = await fetchCandles(getParams())
-      candles.value = mergeCandles(result.candles, candles.value)
+      const result = await fetchCandles(getParams(), signal)
+      if (signal.aborted) return
+      candles.value = mergeCandles(normalizeCandles(result.candles), candles.value)
       source.value = 'lbank'
     } catch (e) {
-      error.value = extractError(e)
+      if (!signal.aborted) error.value = extractError(e)
     } finally {
-      syncing.value = false
+      if (!signal.aborted) syncing.value = false
     }
   }
 
@@ -356,7 +272,6 @@ export const useMarketStore = defineStore('market', () => {
     connectionStatus.value = 'connecting'
     const client = new MarketWebSocketClient()
     websocketClient = client
-    let hasConnected = false
     let reconnectPending = false
 
     client.connect(
@@ -369,12 +284,17 @@ export const useMarketStore = defineStore('market', () => {
         onStatus(status) {
           if (websocketClient !== client) return
           connectionStatus.value = status
-          if (status === 'reconnecting' && hasConnected) reconnectPending = true
+          if (status === 'reconnecting') {
+            reconnectPending = true
+            livePrice.value = null
+            historyRefresh?.abort()
+          }
           if (status === 'connected') {
-            const wasReconnect = reconnectPending
-            hasConnected = true
-            reconnectPending = false
-            if (wasReconnect) void refreshHistory()
+            connectionError.value = null
+            if (reconnectPending) {
+              reconnectPending = false
+              void refreshHistory()
+            }
           }
         },
         onCandle(candle) {
@@ -394,6 +314,7 @@ export const useMarketStore = defineStore('market', () => {
   }
 
   function stopLive(): void {
+    historyRefresh?.abort()
     const client = websocketClient
     websocketClient = null
     client?.stop()

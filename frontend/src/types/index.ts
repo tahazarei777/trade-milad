@@ -6,6 +6,7 @@ export interface Candle {
   close: number
   volume: number
   is_closed: boolean
+  reported_range?: { high: number; low: number }
 }
 
 /** Latest traded market price. timestamp is Unix milliseconds. */

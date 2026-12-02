@@ -321,6 +321,11 @@ function renderCandles(nextCandles: Candle[]): void {
     !needsInitialRange
   ) {
     if (nextCandles.length > renderedLength) {
+      // A candle can be revised and followed by an append in the same render cycle.
+      const previous = nextCandles[renderedLength - 1]
+      if (previous && renderedLast && !isSameCandle(renderedLast, previous)) {
+        updateBar(previous)
+      }
       for (
         let index = renderedLength;
         index < nextCandles.length;
@@ -677,30 +682,19 @@ defineExpose({
 })
 
 /**
- * Watch market identity and candle data together.
- * This ensures the market key and its new candle array
- * are handled in the same rendering cycle.
+ * Render identity, history replacements and in-place revisions together.
  */
 watch(
   () => [
     props.marketKey,
     props.candles,
+    props.candleRevision,
   ] as const,
 
   ([, candles]) => {
     renderCandles(candles)
   },
 
-  {
-    flush: 'post',
-  },
-)
-
-watch(
-  () => props.candleRevision,
-  () => {
-    renderCandles(props.candles)
-  },
   {
     flush: 'post',
   },

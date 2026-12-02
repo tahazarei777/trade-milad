@@ -1,4 +1,4 @@
-import { factoryStyleFor, type DrawingKind, type DrawingStyle } from 'lightweight-charts-drawing'
+import { factoryStyleFor, type Drawing, type DrawingKind, type DrawingStyle } from 'lightweight-charts-drawing'
 import { databaseSetting, saveChartSettings } from './chart-settings.service'
 
 export type PositionToolId = "long_position" | "short_position";
@@ -28,6 +28,7 @@ export interface DrawingSettingsForm {
   style: DrawingStyle;
   text: string;
   name: string;
+  points: Array<{ time: number | null; price: number }>;
   entryPrice: number;
   stopPrice: number;
   targetPrice: number;
@@ -39,6 +40,65 @@ export interface DrawingSettingsForm {
   lotSize: number;
 }
 
+export function isPositionKind(kind: string): kind is "long-position" | "short-position" {
+  return kind === "long-position" || kind === "short-position";
+}
+
+export function drawingTimeInSeconds(value: unknown): number | null {
+  if (typeof value === "number") {
+    const time = value > 10_000_000_000 ? value / 1000 : value;
+    return Number.isFinite(time) && Math.abs(time) <= 8.64e12 ? time : null;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const number = Number(value);
+    if (Number.isFinite(number)) return drawingTimeInSeconds(number);
+    const utc = /^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(value) ? value + "Z" : value;
+    const time = Date.parse(utc) / 1000;
+    return Number.isFinite(time) ? time : null;
+  }
+  if (value && typeof value === "object" && "year" in value && "month" in value && "day" in value) {
+    const { year, month, day } = value;
+    if (typeof year === "number" && typeof month === "number" && typeof day === "number") {
+      const time = Date.UTC(year, month - 1, day) / 1000;
+      return Number.isFinite(time) ? time : null;
+    }
+  }
+  return null;
+}
+
+export function positionPrices(drawing: Pick<Drawing, "kind" | "points" | "style">, minMove: number) {
+  const entryPrice = drawing.points[0].price;
+  const legacyOffset = Math.abs((drawing.points[1]?.price ?? entryPrice) - entryPrice);
+  const fallback = legacyOffset || minMove * 100;
+  const sign = drawing.kind === "long-position" ? 1 : -1;
+  return {
+    entryPrice,
+    stopPrice: entryPrice - sign * (drawing.style.stopLevel ?? fallback),
+    targetPrice: entryPrice + sign * (drawing.style.profitLevel ?? fallback),
+  };
+}
+
+export function positionPriceErrors(
+  kind: "long-position" | "short-position",
+  { entryPrice, stopPrice, targetPrice }: Pick<DrawingSettingsForm, "entryPrice" | "stopPrice" | "targetPrice">,
+): Record<string, string> {
+  const errors: Record<string, string> = {};
+  const isLong = kind === "long-position";
+  const positive = (value: number) => Number.isFinite(value) && value > 0;
+
+  if (!positive(entryPrice)) errors.entryPrice = "قیمت ورود باید بیشتر از صفر باشد.";
+  if (!positive(stopPrice)) {
+    errors.stopPrice = "قیمت حد ضرر باید بیشتر از صفر باشد.";
+  } else if (positive(entryPrice) && !(isLong ? stopPrice < entryPrice : stopPrice > entryPrice)) {
+    errors.stopPrice = isLong ? "حد ضرر باید پایین‌تر از قیمت ورود باشد." : "حد ضرر باید بالاتر از قیمت ورود باشد.";
+  }
+  if (!positive(targetPrice)) {
+    errors.targetPrice = "قیمت حد سود باید بیشتر از صفر باشد.";
+  } else if (positive(entryPrice) && !(isLong ? targetPrice > entryPrice : targetPrice < entryPrice)) {
+    errors.targetPrice = isLong ? "حد سود باید بالاتر از قیمت ورود باشد." : "حد سود باید پایین‌تر از قیمت ورود باشد.";
+  }
+  return errors;
+}
 
 export const DEFAULT_POSITION_TOOL_SETTINGS: PositionToolSettings = {
   stopPercent: 0.5,
@@ -131,18 +191,13 @@ export async function saveDrawingToolSettingsToServer(toolId: string, values: Dr
 
 export function buildDrawingSettingsForm(args: {
   toolId: string;
-  kind: string;
+  kind: DrawingKind;
   mode: "tool" | "drawing";
-  drawing?: {
-    style?: Record<string, any>;
-    text?: string;
-    name?: string;
-    points?: Array<{ time: number | string; price: number }>;
-  };
+  drawing?: Drawing;
+  minMove?: number;
 }): DrawingSettingsForm {
   const key = canonicalDrawingToolId(args.toolId);
-  const defaults = getDrawingToolStyleDefaults(key);
-  const factoryStyle = factoryStyleFor(args.kind as DrawingKind);
+  const factoryStyle = factoryStyleFor(args.kind);
   const style: DrawingStyle = {
     ...factoryStyle,
     color: "#f0b90b",
@@ -163,8 +218,7 @@ export function buildDrawingSettingsForm(args: {
     italic: factoryStyle.italic ?? false,
     drawBorder: factoryStyle.drawBorder ?? false,
     wordWrap: factoryStyle.wordWrap ?? false,
-    ...defaults,
-    ...(args.mode === "drawing" ? args.drawing?.style ?? {} : {}),
+    ...(args.mode === "drawing" ? args.drawing?.style : getDrawingToolStyleDefaults(key)),
   };
   const positionTool = isPositionTool(key);
   const position = positionTool ? getPositionToolSettings(key) : null;
@@ -180,18 +234,19 @@ export function buildDrawingSettingsForm(args: {
     style.showStats ??= position.showStats;
     style.compactStats ??= position.compactStats;
   }
-  const entryPrice = Number(args.drawing?.points?.[0]?.price ?? 0);
-  const stopLevel = Number(style.stopLevel ?? (entryPrice > 0 ? entryPrice * (position?.stopPercent ?? 0.5) / 100 : 0));
-  const profitLevel = Number(style.profitLevel ?? (entryPrice > 0 ? entryPrice * (position?.targetPercent ?? 1) / 100 : 0));
-  const direction = key === "long_position" ? "long" : "short";
+  const prices = position && args.drawing
+    ? positionPrices(args.drawing, args.minMove ?? 0.01)
+    : { entryPrice: 0, stopPrice: 0, targetPrice: 0 };
 
   return {
     style,
     text: args.mode === "drawing" ? String(args.drawing?.text ?? "") : String(toolDefaults(key).text ?? ""),
     name: args.mode === "drawing" ? String(args.drawing?.name ?? "") : String(toolDefaults(key).name ?? ""),
-    entryPrice,
-    stopPrice: entryPrice > 0 ? (direction === "long" ? entryPrice - stopLevel : entryPrice + stopLevel) : 0,
-    targetPrice: entryPrice > 0 ? (direction === "long" ? entryPrice + profitLevel : entryPrice - profitLevel) : 0,
+    points: args.drawing?.points.map(point => ({
+      time: drawingTimeInSeconds(point.time),
+      price: point.price,
+    })) ?? [],
+    ...prices,
     stopPercent: position?.stopPercent ?? 0.5,
     targetPercent: position?.targetPercent ?? 1,
     accountSize: Number(style.accountSize ?? position?.accountSize ?? 1000),

@@ -2,7 +2,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 from typing import Any, Sequence
@@ -106,23 +106,20 @@ def _to_decimal(value: Any, field_name: str) -> Decimal:
     return result
 
 
-def _sanitize_ohlc(
+def _normalize_price_range(
     open_price: Decimal,
     high_price: Decimal,
     low_price: Decimal,
     close_price: Decimal,
-) -> tuple[Decimal, Decimal]:
-    """
-    LBank occasionally returns high/low that do not fully contain
-    open/close (bad ticks / rounding). Repair the candle instead of
-    dropping it, so the chart has no gaps. The domain invariant stays
-    strict; this normalization belongs to the infrastructure layer.
+) -> tuple[Decimal, Decimal, tuple[Decimal, Decimal] | None]:
+    """Keep LBank's reported range when the chart needs to include open or close."""
+    if high_price < low_price:
+        raise LBankInvalidCandleError("Reported high cannot be lower than reported low")
 
-    Returns (high, low) such that:
-        low <= open, close <= high   and   low <= high
-    """
-    values = (open_price, high_price, low_price, close_price)
-    return max(values), min(values)
+    high = max(high_price, open_price, close_price)
+    low = min(low_price, open_price, close_price)
+    reported = (high_price, low_price) if (high, low) != (high_price, low_price) else None
+    return high, low, reported
 
 
 def _parse_rest_timestamp(value: Any) -> datetime:
@@ -172,35 +169,12 @@ def _is_closed(
     now: datetime | None = None,
 ) -> bool:
     """Estimate whether a candle interval has ended."""
-    timeframe = Timeframe(timeframe)
     now = now or datetime.now(UTC)
 
     if now.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
-    now = now.astimezone(UTC)
-
-    if timeframe in {Timeframe.ONE_MONTH, Timeframe.ONE_YEAR}:
-        close_time = shift_timeframe_time(open_time, timeframe, 1)
-    else:
-        fixed_timeframes = {
-            Timeframe.ONE_MINUTE,
-            Timeframe.FIVE_MINUTES,
-            Timeframe.FIFTEEN_MINUTES,
-            Timeframe.THIRTY_MINUTES,
-            Timeframe.ONE_HOUR,
-            Timeframe.FOUR_HOURS,
-            Timeframe.EIGHT_HOURS,
-            Timeframe.TWELVE_HOURS,
-            Timeframe.ONE_DAY,
-            Timeframe.ONE_WEEK,
-        }
-        if timeframe not in fixed_timeframes:
-            raise LBankTimeframeNotSupported(
-                f"Cannot determine candle close time: {timeframe}"
-            )
-        close_time = open_time + timedelta(seconds=timeframe.duration_seconds)
-
-    return close_time <= now
+    close_time = shift_timeframe_time(open_time, timeframe, calendar_zone=BEIJING_TZ)
+    return close_time <= now.astimezone(UTC)
 
 
 def rest_row_to_candle(
@@ -226,8 +200,7 @@ def rest_row_to_candle(
     close_price = _to_decimal(row[4], "close")
     volume = _to_decimal(row[5], "volume")
 
-    # ✅ Repair minor OHLC inconsistencies instead of dropping the candle.
-    high_price, low_price = _sanitize_ohlc(
+    high_price, low_price, reported_range = _normalize_price_range(
         open_price, high_price, low_price, close_price
     )
 
@@ -247,6 +220,7 @@ def rest_row_to_candle(
             turnover=Decimal("0"),
             trade_count=0,
             is_closed=is_closed,
+            reported_range=reported_range,
         )
     except (ValueError, TypeError) as exc:
         raise LBankInvalidCandleError(f"Invalid candle OHLCV data: {row}") from exc
@@ -261,7 +235,7 @@ def rest_response_to_candles(
     """
     Convert LBank REST response into valid Domain candles.
     Genuinely invalid rows (zero/negative/non-finite prices) are still
-    skipped with a warning; minor high/low quirks are now repaired.
+    skipped with a warning. Chart bounds are expanded to include open and close.
     """
     if not isinstance(response, dict):
         raise LBankMappingError("REST response must be a dictionary")
@@ -273,6 +247,7 @@ def rest_response_to_candles(
     if not isinstance(rows, list):
         raise LBankMappingError("REST response data must be a list")
 
+    now = now or datetime.now(UTC)
     candles_by_time: dict[datetime, Candle] = {}
 
     for index, row in enumerate(rows):
@@ -324,8 +299,7 @@ def websocket_message_to_candle(
         low_price = _to_decimal(data.get("l"), "low")
         close_price = _to_decimal(data.get("c"), "close")
 
-        # ✅ Repair minor OHLC inconsistencies for live candles too.
-        high_price, low_price = _sanitize_ohlc(
+        high_price, low_price, reported_range = _normalize_price_range(
             open_price, high_price, low_price, close_price
         )
 
@@ -342,6 +316,7 @@ def websocket_message_to_candle(
             turnover=_to_decimal(data.get("a", "0"), "turnover"),
             trade_count=int(data.get("n", 0)),
             is_closed=_is_closed(open_time, timeframe, now),
+            reported_range=reported_range,
         )
     except (ValueError, TypeError) as exc:
         raise LBankMappingError(f"Failed to map WebSocket candle: {data}") from exc

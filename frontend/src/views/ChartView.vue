@@ -18,6 +18,11 @@
             <span class="bar-change">{{ formatChange(changeSince(candle?.open, candle?.close)) }}</span>
           </div>
         </div>
+        <div v-if="candle?.reported_range" class="reported-range numbers">
+          <bdi>دامنهٔ گزارش‌شدهٔ LBank</bdi>
+          <bdi>H {{ formatPrice(candle.reported_range.high) }}</bdi>
+          <bdi>L {{ formatPrice(candle.reported_range.low) }}</bdi>
+        </div>
         <div v-if="volume && displayCandles.length" class="volume-key numbers">
           Vol · {{ base }} <b :style="{ color: candle && candle.close < candle.open ? appearance.downColor : appearance.upColor }">{{ formatVolume(candle?.volume) }}</b>
         </div>
@@ -94,6 +99,7 @@ import LiquidationHeatmapOverlay from '../components/LiquidationHeatmapOverlay.v
 import type { ChartAppearanceSettings, ChartStyle } from '../types/chart-settings'
 import {useMarketStore} from '../stores/market_store'
 import type {Candle} from '../types'
+import type { IndicatorFeed } from '../chart/indicators/calculations'
 
 defineProps<{ volume: boolean, chartStyle: ChartStyle, heatmap: boolean }>()
 const appearance = defineModel<ChartAppearanceSettings>('appearance', { required: true })
@@ -136,6 +142,14 @@ const base = computed(() => identity.value[1].split('/')[0])
 const quote = computed(() => identity.value[1].split('/')[1] ?? '')
 const interval = computed(() => identity.value[2])
 const isDisplayedMarket = computed(() => displayMarketKey.value === currentMarketKey())
+const indicatorFeed = computed<IndicatorFeed>(() => ({
+  candles: replayBars.value ?? displayCandles.value,
+  count: replayBars.value ? replayCount.value : undefined,
+  marketKey: displayMarketKey.value,
+  timeframe: interval.value,
+  revision: !replaying.value && isDisplayedMarket.value ? market.candleRevision : 0,
+  replaying: replaying.value,
+}))
 const canReplay = computed(() => isDisplayedMarket.value && !market.loading && !market.error && displayCandles.value.length > 1)
 const candle = computed(() => {
   // WebSocket updates can mutate the final candle in place.
@@ -470,7 +484,7 @@ function onChartKeydown(event: KeyboardEvent): void {
 }
 
 defineExpose({
-  candle, identity, downloadSnapshot, plottedCandles, canReplay, replaying, toggleReplay,
+  candle, identity, downloadSnapshot, indicatorFeed, canReplay, replaying, toggleReplay,
   resetChart,
   goToLatest,
 })
@@ -516,6 +530,7 @@ h1 { margin: 0; overflow: hidden; text-overflow: ellipsis; }
 .legend { gap: 7px; white-space: nowrap; font-size: 12px; }
 .legend span { display: inline-flex; gap: 2px; align-items: baseline; }
 .legend small { font-size: 11px; color: var(--tv-text-secondary); }
+.reported-range { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; font-size: 11px; }
 .volume-key { gap: 7px; margin-top: 4px; font-size: 12px; }
 .volume-key b { font-weight: 500; }
 .unit { position: absolute; top: 6px; right: 5px; z-index: 2; padding: 0 6px; border: 1px solid var(--tv-border-color); border-radius: 3px; font-size: 10px; font-weight: 600; pointer-events: none; }

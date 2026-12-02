@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from enum import Enum
 
 
@@ -57,11 +57,13 @@ def shift_timeframe_time(
     value: datetime,
     timeframe: Timeframe,
     steps: int = 1,
+    *,
+    calendar_zone: tzinfo = timezone.utc,
 ) -> datetime:
     """
     Shift a datetime by a number of timeframe intervals.
 
-    Calendar timeframes are aligned to their opening boundary:
+    Calendar timeframes are aligned in `calendar_zone`:
     1M -> first day of the month
     1y -> first day of the year
 
@@ -78,7 +80,8 @@ def shift_timeframe_time(
         raise ValueError("steps must be an integer")
 
     timeframe = Timeframe(timeframe)
-    value = value.astimezone(timezone.utc)
+    if timeframe in {Timeframe.ONE_MONTH, Timeframe.ONE_YEAR}:
+        value = value.astimezone(calendar_zone)
 
     if timeframe == Timeframe.ONE_MONTH:
         month_index = (
@@ -94,17 +97,17 @@ def shift_timeframe_time(
             year,
             month,
             1,
-            tzinfo=timezone.utc,
-        )
+            tzinfo=calendar_zone,
+        ).astimezone(timezone.utc)
 
     if timeframe == Timeframe.ONE_YEAR:
         return datetime(
             value.year + steps,
             1,
             1,
-            tzinfo=timezone.utc,
-        )
+            tzinfo=calendar_zone,
+        ).astimezone(timezone.utc)
 
-    return value + timedelta(
+    return value.astimezone(timezone.utc) + timedelta(
         seconds=timeframe.duration_seconds * steps
     )

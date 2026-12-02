@@ -23,7 +23,7 @@
             <strong>شاخص قدرت نسبی</strong>
             <small>RSI · MOMENTUM</small>
           </div>
-          <RsiIndicator :candles="candles" :revision="revision" :timeframe="timeframe" />
+          <RsiIndicator :feed="feed" />
         </section>
 
         <section class="indicator-group" dir="rtl">
@@ -31,7 +31,7 @@
             <strong>میانگین متحرک</strong>
             <small>TRIPLE SMA · TREND</small>
           </div>
-          <TripleSmaIndicator :candles="candles" :revision="revision" :timeframe="timeframe" />
+          <TripleSmaIndicator :feed="feed" />
         </section>
       </div>
     </details>
@@ -43,13 +43,9 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import RsiIndicator from './RsiIndicator.vue'
 import TripleSmaIndicator from './TripleSmaIndicator.vue'
 import UiIcon from './UiIcon.vue'
-import type { Candle } from '../types'
+import type { IndicatorFeed } from '../chart/indicators/calculations'
 
-defineProps<{
-  candles: Candle[]
-  revision: number
-  timeframe: string
-}>()
+defineProps<{ feed: IndicatorFeed }>()
 
 const root = ref<HTMLElement | null>(null)
 const menu = ref<HTMLDetailsElement | null>(null)
@@ -59,13 +55,14 @@ function closeMenu(): void {
 }
 
 function closeOutside(event: PointerEvent): void {
+  if (event.target instanceof Element && event.target.closest('.indicator-settings-backdrop')) return
   if (event.target instanceof Node && !root.value?.contains(event.target)) {
     closeMenu()
   }
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') closeMenu()
+  if (event.key === 'Escape' && !event.defaultPrevented) closeMenu()
 }
 
 onMounted(() => {

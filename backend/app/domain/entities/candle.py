@@ -22,6 +22,7 @@ class Candle:
     trade_count: int = 0
 
     is_closed: bool = False
+    reported_range: tuple[Decimal, Decimal] | None = None
 
     def __post_init__(self) -> None:
         self._normalize_identity()

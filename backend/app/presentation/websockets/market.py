@@ -9,6 +9,7 @@ from app.domain.entities.candle import Candle
 from app.domain.entities.market_price import MarketPrice
 from app.domain.value_objects.timeframe import Timeframe
 from app.infrastructure.exchanges.lbank.mappers import get_websocket_timeframe, normalize_symbol
+from app.infrastructure.messaging.market_stream_manager import MarketStreamStatus
 from app.presentation.schemas.candle import CandleRead
 
 logger = logging.getLogger(__name__)
@@ -63,13 +64,6 @@ async def market_websocket(websocket: WebSocket) -> None:
         await websocket.close(code=1011)
         return
 
-    await websocket.send_json({
-        "type": "connected",
-        "exchange": exchange,
-        "symbol": symbol.upper().replace("_", "/"),
-        "timeframe": timeframe.value,
-    })
-
     market_stream = manager.stream_market_data(
         symbol=symbol,
         timeframe=timeframe,
@@ -77,11 +71,20 @@ async def market_websocket(websocket: WebSocket) -> None:
 
     async def send_market_events() -> None:
         async for event in market_stream:
-            if isinstance(event, Candle):
+            if event is MarketStreamStatus.CONNECTED:
+                await websocket.send_json({
+                    "type": "connected",
+                    "exchange": exchange,
+                    "symbol": symbol.upper().replace("_", "/"),
+                    "timeframe": timeframe.value,
+                })
+            elif event is MarketStreamStatus.RECONNECTING:
+                await websocket.send_json({"type": "reconnecting"})
+            elif isinstance(event, Candle):
                 candle_data = CandleRead.from_domain(event)
                 await websocket.send_json({
                     "type": "candle_update",
-                    "data": jsonable_encoder(candle_data),
+                    "data": jsonable_encoder(candle_data, exclude_none=True),
                 })
             elif isinstance(event, MarketPrice):
                 await websocket.send_json({

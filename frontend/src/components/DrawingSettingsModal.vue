@@ -1,43 +1,29 @@
 <template>
   <Teleport to="body">
-    <div
-      v-if="visible"
-      class="settings-backdrop"
-      :class="{ 'settings-backdrop--floating': mode === 'drawing' }"
-      @click.self="emit('close')"
-    >
+    <div class="settings-backdrop" @click.self="close">
       <section
+        ref="dialog"
         class="settings-dialog"
-        :class="{ 'settings-dialog--floating': mode === 'drawing' }"
-        :style="modalStyle"
         role="dialog"
-        :aria-modal="mode === 'tool' ? 'true' : 'false'"
+        aria-modal="true"
         :aria-label="dialogTitle"
+        :aria-busy="saving"
+        tabindex="-1"
         dir="rtl"
-        @click.stop
-        @pointerdown.stop
+        @keydown.stop
+        @keydown.esc.prevent="close"
       >
-        <form
-          class="settings-form"
-          @submit.prevent="save"
-          @keydown.esc.stop.prevent="emit('close')"
-        >
+        <form class="settings-form" novalidate @submit.prevent="save">
           <header class="dialog-header">
-            <div>
-              <strong>{{ dialogTitle }}</strong>
-              <small>
-                {{ mode === "tool"
-                  ? "این تنظیمات برای ترسیم‌های بعدی همین ابزار استفاده می‌شود."
-                  : "تغییرات فقط روی همین شکل اعمال می‌شود." }}
-              </small>
-            </div>
+            <strong>{{ dialogTitle }}</strong>
             <button
               class="close-button"
               type="button"
               aria-label="بستن"
-              @click="emit('close')"
+              :disabled="saving"
+              @click="close"
             >
-              ×
+              <UiIcon name="close" :size="18" />
             </button>
           </header>
 
@@ -46,23 +32,24 @@
               v-for="tab in tabs"
               :key="tab.id"
               type="button"
-              :class="{ active: activeTab === tab.id }"
+              :class="{ active: activeTab === tab.id, invalid: tab.fields.some(field => fieldErrors[field.key]) }"
+              :aria-pressed="activeTab === tab.id"
               @click="activeTab = tab.id"
             >
               {{ tab.label }}
             </button>
           </nav>
 
-          <div class="dialog-content">
+          <div class="dialog-content" :inert="saving">
             <section
-              v-for="tab in tabs"
-              v-show="activeTab === tab.id"
-              :key="tab.id"
+              v-if="selectedTab"
+              :key="selectedTab.id"
               class="settings-section"
-              :aria-label="tab.label"
+              :class="{ 'settings-section--coordinates': selectedTab.id === 'coordinates' }"
+              :aria-label="selectedTab.label"
             >
               <label
-                v-for="field in tab.fields"
+                v-for="field in selectedTab.fields"
                 :key="field.key"
                 class="field"
                 :class="{ 'field--boolean': field.type === 'boolean' }"
@@ -104,10 +91,22 @@
                   <input
                     v-else-if="field.type === 'number'"
                     type="number"
+                    dir="ltr"
+                    inputmode="decimal"
                     :min="field.min"
                     :max="field.max"
                     :step="field.step ?? 'any'"
                     :value="inputValue(field.key)"
+                    :aria-invalid="Boolean(fieldErrors[field.key])"
+                    @input="updateFromEvent(field, $event)"
+                  />
+
+                  <input
+                    v-else-if="field.type === 'datetime'"
+                    type="datetime-local"
+                    dir="ltr"
+                    step="0.001"
+                    :value="dateTimeValue(field.key)"
                     :aria-invalid="Boolean(fieldErrors[field.key])"
                     @input="updateFromEvent(field, $event)"
                   />
@@ -163,23 +162,30 @@
                   {{ fieldErrors[field.key] }}
                 </small>
               </label>
+
+              <div v-if="selectedTab.id === 'inputs' && rewardRisk" class="position-ratio">
+                <span>نسبت سود به ضرر</span>
+                <bdi>{{ rewardRisk }}</bdi>
+              </div>
             </section>
           </div>
 
+          <p v-if="saveError" class="save-error" role="alert">{{ saveError }}</p>
           <footer class="dialog-footer">
             <button
               class="cancel-button"
               type="button"
-              @click="emit('close')"
+              :disabled="saving"
+              @click="close"
             >
               انصراف
             </button>
             <button
               class="save-button"
               type="submit"
-              :disabled="hasErrors"
+              :disabled="hasErrors || saving"
             >
-              ذخیره تنظیمات
+              {{ saving ? 'در حال ذخیره…' : 'ذخیره تنظیمات' }}
             </button>
           </footer>
         </form>
@@ -189,21 +195,21 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from "vue";
+import { computed, onMounted, reactive, ref, toRaw, watch } from "vue";
 import {
   buildDrawingSettingsTabs,
   type DrawingSettingsField,
 } from "../services/drawing-settings.schema";
-import type { DrawingSettingsForm } from "../services/drawing-settings.service";
+import { isPositionKind, positionPriceErrors, type DrawingSettingsForm } from "../services/drawing-settings.service";
+import UiIcon from "./UiIcon.vue";
 
 const props = defineProps<{
-  visible: boolean;
   mode: "tool" | "drawing";
-  toolId: string;
   kind: string;
-  direction: "long" | "short" | null;
+  toolLabel: string;
   initialValues: DrawingSettingsForm;
-  position?: { x: number; y: number };
+  saving: boolean;
+  saveError: string;
 }>();
 
 const emit = defineEmits<{
@@ -213,16 +219,21 @@ const emit = defineEmits<{
 
 type MutableContainer = Record<string, unknown> | unknown[];
 
-const form = reactive<DrawingSettingsForm>(structuredClone(props.initialValues));
+const dialog = ref<HTMLElement | null>(null);
+const form = reactive<DrawingSettingsForm>(structuredClone(toRaw(props.initialValues)));
 const activeTab = ref("");
 const tabs = computed(() => buildDrawingSettingsTabs(
   props.kind,
   props.mode,
   form,
+  props.initialValues.style.width,
 ));
+const selectedTab = computed(() => tabs.value.find(tab => tab.id === activeTab.value));
 const dialogTitle = computed(() => props.mode === "tool"
-  ? "تنظیمات پیش‌فرض ابزار"
-  : "تنظیمات شکل انتخاب‌شده");
+  ? `تنظیمات پیش‌فرض ${props.toolLabel}`
+  : `تنظیمات ${props.toolLabel}`);
+
+onMounted(() => dialog.value?.focus());
 
 function isContainer(value: unknown): value is MutableContainer {
   return Array.isArray(value) || (value !== null && typeof value === "object");
@@ -300,6 +311,13 @@ function inputValue(key: string): string | number {
   return typeof value === "number" || typeof value === "string" ? value : "";
 }
 
+function dateTimeValue(key: string): string {
+  const time = getFieldValue(key);
+  return typeof time === "number" && Number.isFinite(time)
+    ? new Date(Math.round(time * 1000)).toISOString().slice(0, -1)
+    : "";
+}
+
 function colorInputValue(key: string): string {
   const value = getFieldValue(key);
   if (typeof value !== "string") return "#f0b90b";
@@ -330,6 +348,8 @@ function updateFromEvent(field: DrawingSettingsField, event: Event): void {
   let value: unknown;
   if (field.type === "boolean" && target instanceof HTMLInputElement) {
     value = target.checked;
+  } else if (field.type === "datetime" && target instanceof HTMLInputElement) {
+    value = Number.isFinite(target.valueAsNumber) ? target.valueAsNumber / 1000 : null;
   } else if ((field.type === "number" || field.type === "opacity") && target instanceof HTMLInputElement) {
     value = target.value === "" ? Number.NaN : target.valueAsNumber;
   } else {
@@ -344,12 +364,16 @@ const fieldErrors = computed<Record<string, string>>(() => {
 
   for (const tab of tabs.value) {
     for (const field of tab.fields) {
-      if (field.type !== "number" && field.type !== "opacity") continue;
-
       const value = getFieldValue(field.key);
-      const number = typeof value === "number" ? value : Number(value);
+      if (field.type === "datetime" && (typeof value !== "number" || !Number.isFinite(value))) {
+        errors[field.key] = "تاریخ و زمان معتبر وارد کنید.";
+      }
+      if (field.type !== "number" && field.type !== "opacity") continue;
+      if (value === undefined && field.key.startsWith("style.")) continue;
+
+      const number = typeof value === "number" ? value : Number.NaN;
       if (!Number.isFinite(number)) {
-        errors[field.key] = "یک مقدار عددی معتبر وارد کن.";
+        errors[field.key] = "مقدار عددی معتبر وارد کنید.";
       } else if (field.min !== undefined && number < field.min) {
         errors[field.key] = `مقدار باید حداقل ${field.min} باشد.`;
       } else if (field.max !== undefined && number > field.max) {
@@ -358,31 +382,22 @@ const fieldErrors = computed<Record<string, string>>(() => {
     }
   }
 
-  const isPosition = props.kind === "long-position" || props.kind === "short-position";
-  if (isPosition) {
+  if (isPositionKind(props.kind)) {
+    for (const key of ["accountSize", "riskPercent", "leverage", "lotSize"] as const) {
+      if (!(form[key] > 0)) errors[key] ??= "مقدار باید بیشتر از صفر باشد.";
+    }
     if (props.mode === "tool") {
       if (!(form.stopPercent > 0)) errors.stopPercent = "درصد حد ضرر باید بیشتر از صفر باشد.";
       if (!(form.targetPercent > 0)) errors.targetPercent = "درصد حد سود باید بیشتر از صفر باشد.";
+      const belowEntry = props.kind === "long-position" ? "stopPercent" : "targetPercent";
+      if (form[belowEntry] >= 100) errors[belowEntry] = "فاصلهٔ قیمت پایین‌تر از ورود باید کمتر از ۱۰۰٪ باشد.";
     } else {
-      const pricesValid = [form.entryPrice, form.stopPrice, form.targetPrice]
-        .every(value => Number.isFinite(value) && value > 0);
-      if (!pricesValid) {
-        errors.entryPrice ??= "قیمت ورود باید بیشتر از صفر باشد.";
-        errors.stopPrice ??= "قیمت حد ضرر باید بیشتر از صفر باشد.";
-        errors.targetPrice ??= "قیمت حد سود باید بیشتر از صفر باشد.";
-      } else {
-        const validDirection = props.direction === "long"
-          ? form.stopPrice < form.entryPrice && form.targetPrice > form.entryPrice
-          : form.targetPrice < form.entryPrice && form.stopPrice > form.entryPrice;
-
-        if (!validDirection) {
-          errors.stopPrice = props.direction === "long"
-            ? "حد ضرر باید پایین‌تر از قیمت ورود باشد."
-            : "حد ضرر باید بالاتر از قیمت ورود باشد.";
-          errors.targetPrice = props.direction === "long"
-            ? "حد سود باید بالاتر از قیمت ورود باشد."
-            : "حد سود باید پایین‌تر از قیمت ورود باشد.";
-        }
+      Object.assign(errors, positionPriceErrors(props.kind, form));
+      const [entry, end] = form.points;
+      const [initialEntry, initialEnd] = props.initialValues.points;
+      if (entry?.time != null && end?.time != null && end.time <= entry.time &&
+          (entry.time !== initialEntry?.time || end.time !== initialEnd?.time)) {
+        errors["points.1.time"] = "زمان پایان باید بعد از زمان ورود باشد.";
       }
     }
   }
@@ -392,55 +407,33 @@ const fieldErrors = computed<Record<string, string>>(() => {
 
 const hasErrors = computed(() => Object.keys(fieldErrors.value).length > 0);
 
-const modalStyle = computed(() => {
-  if (typeof window === "undefined") return {};
-
-  const width = Math.min(460, window.innerWidth - 16);
-  const height = Math.min(660, window.innerHeight - 16);
-
-  if (props.mode === "tool") return {};
-
-  const hint = props.position ?? {
-    x: window.innerWidth / 2,
-    y: window.innerHeight / 2,
-  };
-  const gap = 18;
-  let left = hint.x + gap;
-  if (left + width > window.innerWidth - 8) {
-    left = hint.x - width - gap;
-  }
-  left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
-
-  let top = hint.y - 90;
-  top = Math.max(8, Math.min(top, window.innerHeight - height - 8));
-
-  return { left: `${left}px`, top: `${top}px` };
+const rewardRisk = computed(() => {
+  if (!isPositionKind(props.kind)) return "";
+  const { entryPrice, stopPrice, targetPrice, stopPercent, targetPercent } = form;
+  const { entryPrice: entryError, stopPrice: stopError, targetPrice: targetError } = fieldErrors.value;
+  if (entryError || stopError || targetError) return "";
+  const ratio = props.mode === "tool" ? targetPercent / stopPercent
+    : Math.abs(targetPrice - entryPrice) / Math.abs(entryPrice - stopPrice);
+  return Number.isFinite(ratio) && ratio > 0
+    ? ratio.toLocaleString("en-US", { maximumSignificantDigits: 4 })
+    : "";
 });
 
 watch(
-  () => [props.visible, props.kind, props.mode, props.initialValues] as const,
-  ([visible, , , values]) => {
-    if (!visible) return;
-
-    const cloned = structuredClone(values);
-    // Highlighter's factory width is 20px; this settings dialog follows the
-    // requested 1–10px drawing-width limit.
-    if (cloned.style.width > 10) cloned.style.width = 10;
-
-    Object.assign(form, cloned);
-    form.style = cloned.style;
+  () => props.initialValues,
+  values => {
+    Object.assign(form, structuredClone(toRaw(values)));
     activeTab.value = tabs.value[0]?.id ?? "";
   },
-  { deep: true, immediate: true },
+  { immediate: true },
 );
 
-function save(): void {
-  if (hasErrors.value) return;
+function close(): void {
+  if (!props.saving) emit("close");
+}
 
-  emit("save", {
-    ...structuredClone(form),
-    style: structuredClone(form.style),
-  });
+function save(): void {
+  if (!hasErrors.value && !props.saving) emit("save", structuredClone(toRaw(form)));
 }
 </script>
 

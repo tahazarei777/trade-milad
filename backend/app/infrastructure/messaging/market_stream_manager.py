@@ -5,16 +5,18 @@ import logging
 from collections import deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import TypeAlias
 
 from app.domain.entities.candle import Candle
 from app.domain.entities.market_price import MarketPrice
 from app.domain.value_objects.timeframe import Timeframe
 from app.infrastructure.exchanges.lbank.mappers import normalize_symbol
-from app.infrastructure.exchanges.lbank.websocket_adapter import LBankWebSocketAdapter
+from app.infrastructure.exchanges.lbank.websocket_adapter import (
+    LBankWebSocketAdapter,
+    MarketEvent,
+    MarketStreamStatus,
+)
 
 logger = logging.getLogger(__name__)
-MarketEvent: TypeAlias = Candle | MarketPrice
 
 
 class SubscriberClosed(Exception):
@@ -40,19 +42,23 @@ class MarketSubscriber:
                 self._items[-1] = event
             else:
                 self._items.append(event)
-        else:
+        elif isinstance(event, Candle):
             # Coalesce updates for the same still-open candle, even when tick
             # events were interleaved in the queue.
             replaced = False
             if not event.is_closed:
                 for index in range(len(self._items) - 1, -1, -1):
                     pending = self._items[index]
+                    if isinstance(pending, MarketStreamStatus):
+                        break
                     if isinstance(pending, Candle) and pending.open_time == event.open_time:
                         self._items[index] = event
                         replaced = True
                         break
             if not replaced:
                 self._items.append(event)
+        else:
+            self._items.append(event)
 
         while len(self._items) > self._max_pending:
             # Prefer dropping an old tick over a candle rollover event.
@@ -96,6 +102,16 @@ class MarketStream:
     timeframe: Timeframe
     subscribers: set[MarketSubscriber] = field(default_factory=set)
     task: asyncio.Task | None = None
+    status: MarketStreamStatus | None = None
+
+    def publish(self, event: MarketEvent) -> None:
+        for subscriber in self.subscribers:
+            subscriber.publish(event)
+
+    def set_status(self, status: MarketStreamStatus) -> None:
+        if self.status != status:
+            self.status = status
+            self.publish(status)
 
 
 class MarketStreamManager:
@@ -139,6 +155,8 @@ class MarketStreamManager:
                 )
                 logger.info("Created shared market stream: %s %s", symbol, timeframe.value)
             stream.subscribers.add(subscriber)
+            if stream.status is not None:
+                subscriber.publish(stream.status)
 
         try:
             while True:
@@ -185,8 +203,11 @@ class MarketStreamManager:
                     )
 
                 async for event in source:
-                    for subscriber in tuple(stream.subscribers):
-                        subscriber.publish(event)
+                    if isinstance(event, MarketStreamStatus):
+                        stream.set_status(event)
+                    else:
+                        stream.set_status(MarketStreamStatus.CONNECTED)
+                        stream.publish(event)
 
             except asyncio.CancelledError:
                 raise
@@ -198,6 +219,7 @@ class MarketStreamManager:
                 )
 
             if not self._closing:
+                stream.set_status(MarketStreamStatus.RECONNECTING)
                 await asyncio.sleep(1)
 
         logger.info("Market stream stopped: %s", key)

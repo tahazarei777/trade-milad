@@ -4,7 +4,7 @@ import {
   type DrawingKind,
   type DrawingStyle,
 } from "lightweight-charts-drawing";
-import type { DrawingSettingsForm } from "./drawing-settings.service";
+import { isPositionKind, type DrawingSettingsForm } from "./drawing-settings.service";
 
 export type DrawingSettingsFieldType =
   | "color"
@@ -12,6 +12,7 @@ export type DrawingSettingsFieldType =
   | "boolean"
   | "select"
   | "text"
+  | "datetime"
   | "opacity";
 
 export interface DrawingSettingsOption {
@@ -116,10 +117,11 @@ function addLevelFields(
 function buildAppearanceFields(
   kind: string,
   factoryStyle: DrawingStyle | null,
+  initialWidth: number,
 ): DrawingSettingsField[] {
   const fields: DrawingSettingsField[] = [
     colorField("style.color", "رنگ اصلی"),
-    numberField("style.width", "ضخامت خط", 1, 10, 1),
+    numberField("style.width", "ضخامت خط", 1, Math.max(10, initialWidth), 1),
     {
       key: "style.lineStyle",
       label: "نوع خط",
@@ -283,41 +285,54 @@ function buildTextFields(
 function buildInputFields(
   mode: "tool" | "drawing",
 ): DrawingSettingsField[] {
-  if (mode === "tool") {
-    return [
-      numberField("stopPercent", "فاصله حد ضرر از ورود (%)", 0.000001, 100000, 0.1),
-      numberField("targetPercent", "فاصله حد سود از ورود (%)", 0.000001, 100000, 0.1),
-      numberField("accountSize", "سرمایه حساب", 0.000001, 1_000_000_000_000, "any"),
-      numberField("riskPercent", "ریسک حساب (%)", 0.000001, 100, 0.1),
-      numberField("leverage", "اهرم", 0.000001, 1_000_000, "any"),
-      numberField("lotSize", "اندازه هر واحد (Lot size)", 0.000001, 1_000_000_000, "any"),
-    ];
-  }
+  const priceFields: DrawingSettingsField[] = mode === "tool"
+    ? [
+        numberField("stopPercent", "فاصله حد ضرر از ورود (%)", 0, 100000, "any"),
+        numberField("targetPercent", "فاصله حد سود از ورود (%)", 0, 100000, "any"),
+      ]
+    : [
+        { key: "entryPrice", label: "قیمت ورود", type: "number" },
+        { key: "stopPrice", label: "حد ضرر (SL)", type: "number" },
+        { key: "targetPrice", label: "حد سود (TP)", type: "number" },
+      ];
 
   return [
-    numberField("entryPrice", "قیمت ورود", 0.000001, 1_000_000_000_000, "any"),
-    numberField("stopPrice", "حد ضرر (SL)", 0.000001, 1_000_000_000_000, "any"),
-    numberField("targetPrice", "حد سود (TP)", 0.000001, 1_000_000_000_000, "any"),
-    numberField("accountSize", "سرمایه حساب", 0.000001, 1_000_000_000_000, "any"),
-    numberField("riskPercent", "ریسک حساب (%)", 0.000001, 100, 0.1),
-    numberField("leverage", "اهرم", 0.000001, 1_000_000, "any"),
-    numberField("lotSize", "اندازه هر واحد (Lot size)", 0.000001, 1_000_000_000, "any"),
+    ...priceFields,
+    numberField("accountSize", "سرمایه حساب", 0, 1_000_000_000_000, "any"),
+    numberField("riskPercent", "ریسک حساب (%)", 0, 100, "any"),
+    numberField("leverage", "اهرم", 0, 1_000_000, "any"),
+    numberField("lotSize", "اندازه هر واحد (Lot size)", 0, 1_000_000_000, "any"),
   ];
+}
+
+function buildCoordinateFields(kind: string, pointCount: number): DrawingSettingsField[] {
+  const position = isPositionKind(kind);
+  const fields: DrawingSettingsField[] = [];
+  for (let index = 0; index < pointCount; index++) {
+    const prefix = `points.${index}`;
+    const point = pointCount === 1 ? "نقطهٔ مرجع" : `نقطهٔ ${index + 1}`;
+    const time = position ? (index === 0 ? "زمان ورود" : "زمان پایان") : `زمان ${point}`;
+    fields.push({ key: `${prefix}.time`, label: `${time} (UTC)`, type: "datetime" });
+    if (!position && kind !== "vertical-line") {
+      const price = kind === "horizontal-line" || kind === "horizontal-ray" ? "قیمت خط" : `قیمت ${point}`;
+      fields.push({ key: `${prefix}.price`, label: price, type: "number" });
+    }
+  }
+  return fields;
 }
 
 export function buildDrawingSettingsTabs(
   kind: string,
   mode: "tool" | "drawing",
   values: DrawingSettingsForm,
+  initialWidth: number,
 ): DrawingSettingsTab[] {
   const overlaySpec = findOverlaySpec(kind);
   const factoryStyle = overlaySpec
     ? factoryStyleFor(kind as DrawingKind)
     : null;
   const tabs: DrawingSettingsTab[] = [];
-  const isPosition = kind === "long-position" || kind === "short-position";
-
-  if (isPosition) {
+  if (isPositionKind(kind)) {
     tabs.push({
       id: "inputs",
       label: "ورودی‌ها",
@@ -325,10 +340,18 @@ export function buildDrawingSettingsTabs(
     });
   }
 
+  if (mode === "drawing" && !overlaySpec?.freehand && !overlaySpec?.variableLength) {
+    tabs.push({
+      id: "coordinates",
+      label: "مختصات",
+      fields: buildCoordinateFields(kind, values.points.length),
+    });
+  }
+
   tabs.push({
     id: "style",
     label: "ظاهر",
-    fields: buildAppearanceFields(kind, factoryStyle),
+    fields: buildAppearanceFields(kind, factoryStyle, initialWidth),
   });
 
   const levels = values.style.levels;

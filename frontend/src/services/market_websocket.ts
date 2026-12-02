@@ -19,6 +19,10 @@ export interface MarketConnectedMessage {
   timeframe: string
 }
 
+export interface MarketReconnectingMessage {
+  type: 'reconnecting'
+}
+
 export interface MarketCandleMessage {
   type: 'candle_update'
   data: Candle
@@ -36,6 +40,7 @@ export interface MarketErrorMessage {
 
 export type MarketWebSocketMessage =
   | MarketConnectedMessage
+  | MarketReconnectingMessage
   | MarketCandleMessage
   | MarketPriceMessage
   | MarketErrorMessage
@@ -97,9 +102,12 @@ export class MarketWebSocketClient {
       this.handlers?.onStatus(this.attempts === 0 ? 'connecting' : 'reconnecting')
       const socket = new WebSocket(url)
       this.socket = socket
-      socket.onmessage = (event: MessageEvent) => this.handleMessage(event.data)
+      socket.onmessage = (event: MessageEvent) => {
+        if (this.socket === socket) this.handleMessage(event.data)
+      }
       socket.onclose = () => {
-        if (this.socket === socket) this.socket = null
+        if (this.socket !== socket) return
+        this.socket = null
         if (!this.stopped) this.scheduleReconnect()
       }
       socket.onerror = () => {
@@ -125,6 +133,9 @@ export class MarketWebSocketClient {
       case 'connected':
         this.attempts = 0
         this.handlers?.onStatus('connected')
+        break
+      case 'reconnecting':
+        this.handlers?.onStatus('reconnecting')
         break
       case 'candle_update':
         if (!this.isValidCandle(message.data)) {

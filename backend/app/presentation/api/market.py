@@ -1,8 +1,9 @@
 import logging
 from datetime import datetime, timezone
+from typing import Annotated
 
 from app.domain.value_objects.timeframe import Timeframe
-from app.infrastructure.exchanges.lbank.mappers import normalize_symbol
+from app.infrastructure.exchanges.lbank.mappers import get_rest_timeframe, normalize_symbol
 from app.infrastructure.exchanges.lbank.rest_adapter import (
     LBankRestAdapter,
     LBankRestError,
@@ -13,7 +14,7 @@ from app.presentation.schemas.candle import (
     SyncRequest,
     SyncResponse,
 )
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,15 @@ router = APIRouter(
 )
 
 
+async def get_market_rest(request: Request) -> LBankRestAdapter:
+    return request.app.state.market_rest
+
+
+MarketRest = Annotated[LBankRestAdapter, Depends(get_market_rest)]
+
+
 async def _fetch_from_lbank(
+        adapter: LBankRestAdapter,
         *,
         exchange: str,
         symbol: str,
@@ -41,6 +50,7 @@ async def _fetch_from_lbank(
 
     try:
         tf = Timeframe.parse(timeframe)
+        get_rest_timeframe(tf)
         normalized_symbol = normalize_symbol(symbol)
 
     except ValueError as exc:
@@ -50,13 +60,12 @@ async def _fetch_from_lbank(
         ) from exc
 
     try:
-        async with LBankRestAdapter() as adapter:
-            candles = await adapter.fetch_historical_candles(
-                symbol=normalized_symbol,
-                timeframe=tf,
-                limit=limit,
-                end_time=end_time,
-            )
+        candles = await adapter.fetch_historical_candles(
+            symbol=normalized_symbol,
+            timeframe=tf,
+            limit=limit,
+            end_time=end_time,
+        )
 
     except LBankRestError as exc:
         logger.exception("LBank historical request failed")
@@ -87,6 +96,7 @@ async def _fetch_from_lbank(
 
 @router.get("/symbols")
 async def get_symbols(
+        adapter: MarketRest,
         exchange: str = Query("lbank", min_length=1),
 ) -> dict:
     normalized_exchange = exchange.strip().lower()
@@ -98,8 +108,7 @@ async def get_symbols(
         )
 
     try:
-        async with LBankRestAdapter() as adapter:
-            symbols = await adapter.fetch_symbols()
+        symbols = await adapter.fetch_symbols()
 
     except LBankRestError as exc:
         logger.exception("LBank symbols request failed")
@@ -118,19 +127,23 @@ async def get_symbols(
 @router.get(
     "/candles",
     response_model=CandleListResponse,
+    response_model_exclude_none=True,
 )
 @router.get(
     "/candles/live",
     response_model=CandleListResponse,
+    response_model_exclude_none=True,
     include_in_schema=False,
 )
 async def get_candles(
+        adapter: MarketRest,
         exchange: str = Query("lbank", min_length=1),
         symbol: str = Query("BTC/USDT", min_length=3),
         timeframe: str = Query("1m", min_length=1),
         limit: int = Query(1000, ge=1, le=10000),
 ) -> CandleListResponse:
     return await _fetch_from_lbank(
+        adapter,
         exchange=exchange,
         symbol=symbol,
         timeframe=timeframe,
@@ -141,8 +154,10 @@ async def get_candles(
 @router.get(
     "/candles/before",
     response_model=CandleListResponse,
+    response_model_exclude_none=True,
 )
 async def get_candles_before(
+        adapter: MarketRest,
         exchange: str = Query("lbank", min_length=1),
         symbol: str = Query("BTC/USDT", min_length=3),
         timeframe: str = Query("1m", min_length=1),
@@ -171,6 +186,7 @@ async def get_candles_before(
         ) from exc
 
     return await _fetch_from_lbank(
+        adapter,
         exchange=exchange,
         symbol=symbol,
         timeframe=timeframe,
@@ -185,8 +201,10 @@ async def get_candles_before(
 )
 async def sync_candles(
         payload: SyncRequest,
+        adapter: MarketRest,
 ) -> SyncResponse:
     result = await _fetch_from_lbank(
+        adapter,
         exchange=payload.exchange,
         symbol=payload.symbol,
         timeframe=payload.timeframe,
@@ -206,9 +224,10 @@ async def sync_candles(
 
 
 @router.get("/debug/lbank")
-async def debug_lbank() -> dict:
+async def debug_lbank(adapter: MarketRest) -> dict:
     try:
         result = await _fetch_from_lbank(
+            adapter,
             exchange="lbank",
             symbol="BTC/USDT",
             timeframe="1m",
@@ -219,12 +238,12 @@ async def debug_lbank() -> dict:
             "ok": True,
             "count": len(result.candles),
             "first": (
-                result.candles[0].model_dump()
+                result.candles[0].model_dump(exclude_none=True)
                 if result.candles
                 else None
             ),
             "last": (
-                result.candles[-1].model_dump()
+                result.candles[-1].model_dump(exclude_none=True)
                 if result.candles
                 else None
             ),

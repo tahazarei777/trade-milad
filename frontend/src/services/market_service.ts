@@ -33,10 +33,11 @@ export async function fetchSymbols(
 
 export async function fetchCandles(
     params: FetchCandlesParams,
+    signal?: AbortSignal,
 ): Promise<CandleListResponse> {
     const {data} = await api.get<CandleListResponse>(
         '/market/candles',
-        {params},
+        {params, signal},
     )
 
     return data

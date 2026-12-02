@@ -2,7 +2,7 @@
   <div class="sma-controls" dir="rtl">
     <div class="sma-list">
       <div v-for="item in settings" :key="item.id" class="sma-chip">
-        <button class="sma-name" type="button" :class="{ muted: !item.enabled }" @click="toggle(item)">
+        <button class="sma-name" type="button" :class="{ muted: !item.enabled }" :aria-pressed="item.enabled" @click="item.enabled = !item.enabled">
           <i :style="{ background: item.style.lines[0].color }"></i>
           Triple SMA
           <small>{{ item.inputs.lines.map(line => line.length).join('/') }}</small>
@@ -13,27 +13,28 @@
       <button class="add-sma" type="button" @click="addIndicator">＋ افزودن Triple SMA</button>
     </div>
 
-    <div v-if="editing" class="modal-backdrop" @pointerdown.self="cancelSettings">
+    <Teleport to="body">
+    <div v-if="current" class="modal-backdrop indicator-settings-backdrop" @pointerdown.self="cancelSettings" @keydown.esc.stop.prevent="cancelSettings">
       <section class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="sma-modal-title">
         <header>
           <div><strong id="sma-modal-title">تنظیمات Triple SMA</strong><small>Three Simple Moving Averages</small></div>
-          <button class="close" type="button" @click="cancelSettings">×</button>
+          <button ref="closeButton" class="close" type="button" aria-label="بستن تنظیمات" @click="cancelSettings">×</button>
         </header>
         <nav class="tabs">
-          <button v-for="tab in tabs" :key="tab.id" :class="{ active: activeTab.value === tab.id }" type="button" @click="activeTab.value = tab.id">{{ tab.label }}</button>
+          <button v-for="tab in tabs" :key="tab.id" :class="{ active: activeTab === tab.id }" type="button" @click="activeTab = tab.id">{{ tab.label }}</button>
         </nav>
 
-        <div v-if="activeTab.value === 'inputs'" class="tab-content">
+        <div v-if="activeTab === 'inputs'" class="tab-content">
           <h4>Moving Average Inputs</h4>
           <section v-for="(line, index) in current.inputs.lines" :key="index" class="line-input">
             <h5><i :style="{ background: current.style.lines[index].color }"></i> SMA {{ index + 1 }}</h5>
             <label class="row"><span>Length</span><input v-model.number="line.length" type="number" min="1" max="5000"></label>
-            <label class="row"><span>Source</span><select v-model="line.source"><option v-for="source in sources" :key="source" :value="source">{{ source.toUpperCase() }}</option></select></label>
+            <label class="row"><span>Source</span><select v-model="line.source"><option v-for="source in priceSources" :key="source" :value="source">{{ source.toUpperCase() }}</option></select></label>
           </section>
           <p class="hint">هر سه میانگین مستقل محاسبه می‌شوند؛ طول و منبع قیمت هر خط را جداگانه تغییر بده.</p>
         </div>
 
-        <div v-else-if="activeTab.value === 'style'" class="tab-content">
+        <div v-else-if="activeTab === 'style'" class="tab-content">
           <h4>Plots</h4>
           <section v-for="(line, index) in current.style.lines" :key="index" class="line-style">
             <div class="line-style-head">
@@ -67,59 +68,51 @@
           <button type="button" class="reset" @click="resetCurrent">Defaults</button>
           <span></span>
           <button type="button" class="cancel" @click="cancelSettings">Cancel</button>
-          <button type="button" class="done" @click="applySettings">OK</button>
+          <button type="button" class="done" :disabled="!validDraft" @click="applySettings">OK</button>
         </footer>
       </section>
     </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, watch } from 'vue'
-import { LineSeries, LineStyle } from 'lightweight-charts'
-import type { IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts'
-import type { Candle } from '../types'
+import { computed, nextTick, onBeforeUnmount, ref, toRaw, watch } from 'vue'
+import { LineSeries } from 'lightweight-charts'
+import type { IChartApi, UTCTimestamp } from 'lightweight-charts'
+import { createSma, priceSources, timeframeGroup, validLength } from '../chart/indicators/calculations'
+import type { IndicatorFeed, PriceSource, VisibilityKey } from '../chart/indicators/calculations'
+import { IndicatorPlot, lineStyle, withOpacity } from '../chart/indicators/plots'
 import { autosaveChartSettings, databaseSetting } from '../services/chart-settings.service'
 import { useChartContextStore } from '../stores/chart_context_store'
 
-type Source = 'open' | 'high' | 'low' | 'close' | 'hl2' | 'hlc3' | 'ohlc4' | 'hlcc4' | 'volume'
-type VisibilityKey = 'seconds' | 'minutes' | 'hours' | 'days' | 'weeks' | 'months' | 'ranges'
-interface LineInput { length: number; source: Source }
-interface LineStyleSettings { visible: boolean; color: string; width: number; lineStyle: 'solid' | 'dashed' | 'dotted'; opacity: number }
+interface LineInput { length: number; source: PriceSource }
+interface LineStyleSettings { visible: boolean; color: string; width: 1 | 2 | 3 | 4; lineStyle: string; opacity: number }
 interface Settings {
   id: string
   enabled: boolean
-  inputs: { lines: [LineInput, LineInput, LineInput] }
-  style: { lines: [LineStyleSettings, LineStyleSettings, LineStyleSettings]; showScaleLabels: boolean; showStatusLine: boolean; precision: number }
+  inputs: { lines: LineInput[] }
+  style: { lines: LineStyleSettings[]; showScaleLabels: boolean; showStatusLine: boolean; precision: number }
   visibility: Record<VisibilityKey, boolean>
 }
-type Plot = ISeriesApi<'Line'>
-type Instance = { chart: IChartApi; lines: [Plot, Plot, Plot] }
-type Point = { time: UTCTimestamp; value: number }
+type SmaPlot = { plot: IndicatorPlot; calculate: ReturnType<typeof createSma>; length: number; source: PriceSource }
 
-const props = defineProps<{ candles: Candle[]; revision: number; timeframe: string }>()
+const props = defineProps<{ feed: IndicatorFeed }>()
 const context = useChartContextStore()
-const sources: Source[] = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4', 'hlcc4', 'volume']
 const tabs = [{ id: 'inputs', label: 'Inputs' }, { id: 'style', label: 'Style' }, { id: 'visibility', label: 'Visibility' }] as const
 const visibilityOptions: Array<{ key: VisibilityKey; label: string }> = [
-  { key: 'seconds', label: 'Seconds' }, { key: 'minutes', label: 'Minutes' },
-  { key: 'hours', label: 'Hours' }, { key: 'days', label: 'Days' },
-  { key: 'weeks', label: 'Weeks' }, { key: 'months', label: 'Months' },
+  { key: 'seconds', label: 'Seconds' }, { key: 'minutes', label: 'Minutes' }, { key: 'hours', label: 'Hours' },
+  { key: 'days', label: 'Days' }, { key: 'weeks', label: 'Weeks' }, { key: 'months', label: 'Months' },
   { key: 'ranges', label: 'Ranges' },
 ]
-const colors = ['#ff9800', '#089981', '#9c27b0'] as const
+const colors = ['#ff9800', '#089981', '#9c27b0']
 
 function defaults(id: string): Settings {
   return {
-    id,
-    enabled: true,
-    inputs: { lines: [
-      { length: 20, source: 'close' },
-      { length: 50, source: 'close' },
-      { length: 200, source: 'close' },
-    ] },
+    id, enabled: true,
+    inputs: { lines: [20, 50, 200].map(length => ({ length, source: 'close' })) },
     style: {
-      lines: colors.map(color => ({ visible: true, color, width: 2, lineStyle: 'solid' as const, opacity: 100 })) as Settings['style']['lines'],
+      lines: colors.map(color => ({ visible: true, color, width: 2, lineStyle: 'solid', opacity: 100 })),
       showScaleLabels: true,
       showStatusLine: true,
       precision: 2,
@@ -134,198 +127,134 @@ function loadSettings(): Settings[] {
   return stored.map(item => {
     const base = defaults(item.id || crypto.randomUUID())
     return {
-      ...base,
-      ...item,
+      ...base, ...item,
       inputs: {
-        lines: base.inputs.lines.map((line, index) => ({ ...line, ...(item.inputs?.lines?.[index] || {}) })) as Settings['inputs']['lines'],
+        lines: base.inputs.lines.map((line, index) => {
+          const saved = item.inputs?.lines?.[index]
+          return saved && validLength(saved.length) && priceSources.includes(saved.source) ? saved : line
+        }),
       },
       style: {
-        ...base.style,
-        ...item.style,
-        lines: base.style.lines.map((line, index) => ({ ...line, ...(item.style?.lines?.[index] || {}) })) as Settings['style']['lines'],
+        ...base.style, ...item.style,
+        lines: base.style.lines.map((line, index) => ({ ...line, ...item.style?.lines?.[index] })),
       },
       visibility: { ...base.visibility, ...item.visibility },
     }
   })
 }
-const settings = reactive<Settings[]>(loadSettings())
-const instances = new Map<string, Instance>()
-const editingId = reactive<{ value: string | null }>({ value: null })
-const activeTab = reactive<{ value: 'inputs' | 'style' | 'visibility' }>({ value: 'inputs' })
-const snapshot = reactive<{ value: string }>({ value: '' })
-const editing = computed(() => editingId.value !== null)
-const current = computed(() => settings.find(item => item.id === editingId.value) || settings[0] || defaults(''))
-const timeSeconds = (tf: string): number => {
-  if (tf === 'D' || tf === '1D') return 86400
-  if (tf === 'W' || tf === '1W' || tf === '1w') return 604800
-  if (tf === 'M' || tf === '1M') return 2592000
-  const match = tf.match(/^(\d+)(s|m|h|d|w)$/i)
-  if (!match) return 60
-  const value = Number(match[1])
-  const unit = match[2].toLowerCase()
-  return value * (unit === 's' ? 1 : unit === 'm' ? 60 : unit === 'h' ? 3600 : unit === 'd' ? 86400 : 604800)
-}
-function timeframeGroup(tf: string): VisibilityKey {
-  if (tf === 'W' || tf === '1W' || tf === '1w') return 'weeks'
-  if (tf === 'M' || tf === '1M') return 'months'
-  const seconds = timeSeconds(tf)
-  if (seconds < 60) return 'seconds'
-  if (seconds < 3600) return 'minutes'
-  if (seconds < 86400) return 'hours'
-  if (seconds < 604800) return 'days'
-  return 'weeks'
-}
-function candleTime(candle: Candle): UTCTimestamp {
-  return Math.floor(candle.time > 10_000_000_000 ? candle.time / 1000 : candle.time) as UTCTimestamp
-}
-function sourceValue(candle: Candle, source: Source): number {
-  switch (source) {
-    case 'open': return candle.open
-    case 'high': return candle.high
-    case 'low': return candle.low
-    case 'hl2': return (candle.high + candle.low) / 2
-    case 'hlc3': return (candle.high + candle.low + candle.close) / 3
-    case 'ohlc4': return (candle.open + candle.high + candle.low + candle.close) / 4
-    case 'hlcc4': return (candle.high + candle.low + candle.close * 2) / 4
-    case 'volume': return candle.volume
-    default: return candle.close
+
+const settings = ref(loadSettings())
+const current = ref<Settings | null>(null)
+const closeButton = ref<HTMLButtonElement | null>(null)
+const activeTab = ref<typeof tabs[number]['id']>('inputs')
+const validDraft = computed(() => current.value?.inputs.lines.every(input => validLength(input.length)))
+const instances = new Map<string, SmaPlot[]>()
+let currentChart: IChartApi | null = null
+
+function configure(chart: IChartApi) {
+  const group = timeframeGroup(props.feed.timeframe)
+  const visible = settings.value.filter(item => item.enabled && item.visibility[group])
+  for (const id of instances.keys()) {
+    if (!visible.some(item => item.id === id)) removeSeries(id)
+  }
+  for (const item of visible) {
+    let plots = instances.get(item.id)
+    if (!plots) {
+      plots = item.inputs.lines.map(input => ({
+        length: input.length, source: input.source, calculate: createSma(input.length, input.source),
+        plot: new IndicatorPlot(chart.addSeries(LineSeries, { priceLineVisible: false })),
+      }))
+      instances.set(item.id, plots)
+    }
+    plots.forEach((line, index) => {
+      const input = item.inputs.lines[index]
+      const style = item.style.lines[index]
+      if (line.length !== input.length || line.source !== input.source) {
+        line.length = input.length
+        line.source = input.source
+        line.calculate = createSma(input.length, input.source)
+      }
+      line.plot.series.applyOptions({
+        color: withOpacity(style.color, style.opacity),
+        lineWidth: style.width,
+        lineStyle: lineStyle(style.lineStyle),
+        visible: style.visible,
+        lastValueVisible: item.style.showScaleLabels,
+        title: item.style.showStatusLine ? 'SMA ' + input.length : '',
+        priceFormat: { type: 'price', precision: item.style.precision, minMove: 10 ** -item.style.precision },
+      })
+    })
   }
 }
-function calculateSma(candles: Candle[], length: number, source: Source): Point[] {
-  if (!Number.isInteger(length) || length < 1 || candles.length < length) return []
-  const values = candles.map(candle => sourceValue(candle, source))
-  const output: Point[] = []
-  let sum = 0
-  for (let index = 0; index < values.length; index++) {
-    sum += values[index]
-    if (index >= length) sum -= values[index - length]
-    if (index >= length - 1) {
-      output.push({ time: candleTime(candles[index]), value: sum / length })
+
+function updateData() {
+  const { candles, count = candles.length } = props.feed
+  for (const lines of instances.values()) {
+    for (const line of lines) {
+      if (!line.plot.series.options().visible) continue
+      const start = line.calculate.sync(candles, count)
+      line.plot.sync(count, start, index => {
+        const value = line.calculate.values[index]
+        const time = candles[index].time as UTCTimestamp
+        return value === null ? { time } : { time, value }
+      })
     }
   }
-  return output
 }
-function toLineStyle(style: LineStyleSettings['lineStyle']): LineStyle {
-  if (style === 'dashed') return LineStyle.Dashed
-  if (style === 'dotted') return LineStyle.Dotted
-  return LineStyle.Solid
-}
-function colorWithOpacity(hex: string, opacity: number): string {
-  const raw = hex.replace('#', '')
-  const normalized = raw.length === 3 ? raw.split('').map(part => part + part).join('') : raw
-  const value = Number.parseInt(normalized, 16)
-  if (!Number.isFinite(value)) return hex
-  return `rgba(${value >> 16}, ${(value >> 8) & 255}, ${value & 255}, ${Math.max(0, Math.min(100, opacity)) / 100})`
-}
-function createInstance(chart: IChartApi, item: Settings): Instance {
-  const lines = item.style.lines.map((style, index) => chart.addSeries(LineSeries, {
-    color: colorWithOpacity(style.color, style.opacity),
-    lineWidth: style.width as 1 | 2 | 3 | 4,
-    lineStyle: toLineStyle(style.lineStyle),
-    priceLineVisible: false,
-    lastValueVisible: item.style.showScaleLabels,
-    crosshairMarkerVisible: true,
-    title: item.style.showStatusLine ? `SMA ${index + 1}` : '',
-    priceFormat: { type: 'price', precision: item.style.precision, minMove: 10 ** -item.style.precision },
-  })) as [Plot, Plot, Plot]
-  return { chart, lines }
-}
-function sync(item: Settings, chart: IChartApi): void {
-  let instance = instances.get(item.id)
-  if (instance && instance.chart !== chart) {
-    instance.lines.forEach(line => { try { instance?.chart.removeSeries(line) } catch { /* chart already disposed */ } })
-    instances.delete(item.id)
-    instance = undefined
+
+function removeSeries(id: string) {
+  for (const { plot } of instances.get(id) ?? []) {
+    try { currentChart?.removeSeries(plot.series) } catch { /* The chart can be disposed first. */ }
   }
-  if (!instance) {
-    instance = createInstance(chart, item)
-    instances.set(item.id, instance)
-  }
-  const visible = item.enabled && item.visibility[timeframeGroup(props.timeframe)]
-  item.inputs.lines.forEach((input, index) => {
-    const style = item.style.lines[index]
-    const line = instance?.lines[index]
-    if (!line) return
-    line.setData(visible && style.visible ? calculateSma(props.candles, input.length, input.source) : [])
-    line.applyOptions({
-      color: colorWithOpacity(style.color, style.opacity),
-      lineWidth: style.width as 1 | 2 | 3 | 4,
-      lineStyle: toLineStyle(style.lineStyle),
-      visible: visible && style.visible,
-      lastValueVisible: item.style.showScaleLabels,
-      title: item.style.showStatusLine ? `SMA ${index + 1}` : '',
-      priceFormat: { type: 'price', precision: item.style.precision, minMove: 10 ** -item.style.precision },
-    })
-  })
-}
-function removeSeries(id: string): void {
-  const instance = instances.get(id)
-  if (!instance) return
-  instance.lines.forEach(line => { try { instance?.chart.removeSeries(line) } catch { /* chart already disposed */ } })
   instances.delete(id)
 }
-function syncAll(): void {
-  const chart = context.chart as IChartApi | null
-  if (!chart) return
-  settings.forEach(item => {
-    if (item.enabled || instances.has(item.id)) sync(item, chart)
-  })
-  for (const id of [...instances.keys()]) {
-    if (!settings.some(item => item.id === id)) removeSeries(id)
-  }
-}
-function toggle(item: Settings): void {
-  item.enabled = !item.enabled
-}
-function addIndicator(): void {
+
+function addIndicator() {
   const item = defaults(crypto.randomUUID())
-  settings.push(item)
-  snapshot.value = JSON.stringify(item)
-  editingId.value = item.id
-  activeTab.value = 'inputs'
+  settings.value.push(item)
+  openSettings(item.id)
 }
-function openSettings(id: string): void {
-  const item = settings.find(entry => entry.id === id)
+function openSettings(id: string) {
+  const item = settings.value.find(entry => entry.id === id)
   if (!item) return
-  snapshot.value = JSON.stringify(item)
-  editingId.value = id
+  current.value = structuredClone(toRaw(item))
   activeTab.value = 'inputs'
+  void nextTick(() => closeButton.value?.focus())
 }
-function cancelSettings(): void {
-  const id = editingId.value
-  const item = settings.find(entry => entry.id === id)
-  if (item && snapshot.value) {
-    try { Object.assign(item, JSON.parse(snapshot.value) as Settings) } catch { /* invalid snapshot */ }
-  }
-  editingId.value = null
-  snapshot.value = ''
+function applySettings() {
+  const draft = current.value
+  if (!draft || !validDraft.value) return
+  const index = settings.value.findIndex(item => item.id === draft.id)
+  if (index >= 0) settings.value[index] = draft
+  current.value = null
 }
-function applySettings(): void {
-  editingId.value = null
-  snapshot.value = ''
+function resetCurrent() {
+  if (current.value) current.value = { ...defaults(current.value.id), enabled: current.value.enabled }
 }
-function resetCurrent(): void {
-  if (current.value.id) Object.assign(current.value, defaults(current.value.id))
+function cancelSettings() {
+  current.value = null
 }
-function removeIndicator(id: string): void {
-  removeSeries(id)
-  const index = settings.findIndex(item => item.id === id)
-  if (index >= 0) settings.splice(index, 1)
-  if (editingId.value === id) {
-    editingId.value = null
-    snapshot.value = ''
-  }
+function removeIndicator(id: string) {
+  const index = settings.value.findIndex(item => item.id === id)
+  if (index >= 0) settings.value.splice(index, 1)
+  if (current.value?.id === id) cancelSettings()
 }
-watch(
-  () => [props.candles, props.revision, props.timeframe, context.chart, JSON.stringify(settings)] as const,
-  syncAll,
-  { immediate: true, flush: 'post' },
-)
-watch(() => JSON.stringify(settings), () => {
-  autosaveChartSettings('indicators:triple-sma', { items: settings })
+
+watch([() => context.chart as IChartApi | null, () => props.feed.timeframe, () => JSON.stringify(settings.value)],
+  ([chart]) => {
+    if (chart !== currentChart) {
+      for (const id of instances.keys()) removeSeries(id)
+      currentChart = chart
+    }
+    if (chart) configure(chart)
+    updateData()
+  }, { immediate: true, flush: 'post' })
+watch(() => props.feed, updateData, { flush: 'post' })
+watch(() => JSON.stringify(settings.value), () => {
+  autosaveChartSettings('indicators:triple-sma', { items: settings.value })
 }, { flush: 'post' })
 onBeforeUnmount(() => {
-  for (const id of [...instances.keys()]) removeSeries(id)
+  for (const id of instances.keys()) removeSeries(id)
 })
 </script>
 

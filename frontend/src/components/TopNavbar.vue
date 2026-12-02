@@ -41,7 +41,7 @@
       </div>
     </div>
     <i class="rule"></i>
-    <IndicatorControls :candles="indicatorCandles" :revision="replaying ? 0 : market.candleRevision" :timeframe="market.timeframe" />
+    <IndicatorControls v-if="indicatorFeed" :feed="indicatorFeed" />
     <button type="button" class="replay-trigger" title="بازپخش کندل‌ها" aria-label="بازپخش کندل‌ها" :aria-pressed="replaying" :disabled="!canReplay && !replaying" @click="emit('replay')">
       <UiIcon name="replay" :size="20" /><span>بازپخش</span>
     </button>
@@ -71,13 +71,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { ChartStyle } from '../types/chart-settings'
-import type { Candle } from '../types'
+import type { IndicatorFeed } from '../chart/indicators/calculations'
+import { indicatorTimeframes } from '../chart/indicators/timeframes'
 import { useMarketStore } from '../stores/market_store'
 import SymbolSearchModal from './SymbolSearchModal.vue'
 import IndicatorControls from './IndicatorControls.vue'
 import UiIcon from './UiIcon.vue'
 
-defineProps<{ focused: boolean, canExport: boolean, replaying: boolean, canReplay: boolean, indicatorCandles: Candle[] }>()
+defineProps<{ focused: boolean, canExport: boolean, replaying: boolean, canReplay: boolean, indicatorFeed?: IndicatorFeed }>()
 const grid = defineModel<boolean>('grid', { required: true })
 const volume = defineModel<boolean>('volume', { required: true })
 const chartStyle = defineModel<ChartStyle>('chartStyle', { required: true })
@@ -105,7 +106,7 @@ const searchOpen = ref(false)
 const settingsOpen = ref(false)
 const settingsRoot = ref<HTMLElement | null>(null)
 const quickIntervals = ['1m', '5m', '15m', '1h', '4h', '1d']
-const intervals = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M']
+const intervals = indicatorTimeframes
 const connecting = computed(() => ['connecting', 'reconnecting'].includes(market.connectionStatus))
 
 function openSearch() {
