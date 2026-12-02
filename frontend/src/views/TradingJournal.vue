@@ -1,4 +1,3 @@
-
 <template>
   <div class="journal-page" dir="rtl">
     <header class="journal-header">
@@ -71,10 +70,10 @@
 
         <div class="journal-filters">
           <input
-            v-model="search"
-            type="search"
-            placeholder="جست‌وجوی نماد یا ستاپ..."
-            aria-label="جست‌وجوی معامله"
+              v-model="search"
+              type="search"
+              placeholder="جست‌وجوی نماد یا ستاپ..."
+              aria-label="جست‌وجوی معامله"
           >
           <select v-model="positionFilter" aria-label="فیلتر نوع پوزیشن">
             <option value="">همه پوزیشن‌ها</option>
@@ -95,95 +94,108 @@
             <option value="رنج">رنج</option>
           </select>
         </div>
-
-        <div v-if="selectedExcelName" class="file-notice">
-          فایل انتخاب‌شده: {{ selectedExcelName }}
-          <span>خواندن و انتقال اطلاعات Excel در مرحله اتصال به API پیاده‌سازی می‌شود.</span>
-        </div>
-
         <div class="table-scroll">
           <table>
             <thead>
-              <tr>
-                <th>شماره</th>
-                <th>تاریخ ورود</th>
-                <th>نماد</th>
-                <th>نوع پوزیشن</th>
-                <th>تایم‌فریم</th>
-                <th>دلیل ورود (ستاپ)</th>
-                <th>قیمت ورود</th>
-                <th>تعداد</th>
-                <th>اهرم</th>
-                <th>حد ضرر</th>
-                <th>حد سود</th>
-                <th>ریسک به ریوارد</th>
-                <th>تاریخ خروج</th>
-                <th>قیمت خروج</th>
-                <th>کارمزد ($)</th>
-                <th>سود/زیان ($)</th>
-                <th>سرمایه واردشده ($)</th>
-                <th>سود/زیان (%)</th>
-                <th>نتیجه R</th>
-                <th>اشتباه / نکته</th>
-                <th>تجمعی ($)</th>
-                <th>افت از اوج ($)</th>
-                <th>عکس ورود</th>
-                <th>عکس خروج</th>
-                <th>شرایط بازار</th>
-                <th>عملیات</th>
-              </tr>
+            <tr>
+              <th>شماره</th>
+              <th>تاریخ ورود</th>
+              <th>نماد</th>
+              <th>نوع پوزیشن</th>
+              <th>تایم‌فریم</th>
+              <th>دلیل ورود (ستاپ)</th>
+              <th>قیمت ورود</th>
+              <th>تعداد</th>
+              <th>اهرم</th>
+              <th>حد ضرر</th>
+              <th>حد سود</th>
+              <th>ریسک به ریوارد</th>
+              <th>تاریخ خروج</th>
+              <th>قیمت خروج</th>
+              <th>کارمزد ($)</th>
+              <th>سود/زیان ($)</th>
+              <th>سرمایه واردشده ($)</th>
+              <th>سود/زیان (%)</th>
+              <th>نتیجه R</th>
+              <th>اشتباه / نکته</th>
+              <th>تجمعی ($)</th>
+              <th>افت از اوج ($)</th>
+              <th>عکس ورود</th>
+              <th>عکس خروج</th>
+              <th>شرایط بازار</th>
+              <th>عملیات</th>
+            </tr>
             </thead>
             <tbody>
-              <tr v-for="trade in filteredTrades" :key="trade.id">
-                <td>{{ trade.id }}</td>
-                <td class="ltr">{{ trade.entryAt || '—' }}</td>
-                <td class="symbol-cell">{{ trade.symbol }}</td>
-                <td>{{ trade.position }}</td>
-                <td>{{ trade.timeframe }}</td>
-                <td class="text-cell">{{ trade.setup || '—' }}</td>
-                <td class="ltr">{{ money(trade.entryPrice) }}</td>
-                <td class="ltr">{{ trade.quantity }}</td>
-                <td>{{ trade.leverage || '—' }}</td>
-                <td class="ltr">{{ trade.stopLoss || '—' }}</td>
-                <td class="ltr">{{ trade.takeProfit || '—' }}</td>
-                <td class="ltr">{{ trade.rr ? trade.rr.toFixed(2) : '—' }}</td>
-                <td class="ltr">{{ trade.exitAt || 'باز' }}</td>
-                <td class="ltr">{{ trade.exitPrice || '—' }}</td>
-                <td class="ltr">{{ money(trade.fees) }}</td>
-                <td class="ltr" :class="trade.pnl > 0 ? 'positive' : trade.pnl < 0 ? 'negative' : ''">
-                  {{ trade.exitPrice ? money(trade.pnl) : '—' }}
-                </td>
-                <td class="ltr">{{ money(trade.capital) }}</td>
-                <td class="ltr" :class="trade.pnlPercent > 0 ? 'positive' : trade.pnlPercent < 0 ? 'negative' : ''">
-                  {{ trade.exitPrice ? trade.pnlPercent.toFixed(2) + '%' : '—' }}
-                </td>
-                <td class="ltr">{{ trade.resultR || '—' }}</td>
-                <td class="text-cell">{{ trade.mistake || '—' }}</td>
-                <td class="ltr">{{ money(trade.cumulative) }}</td>
-                <td class="ltr">{{ money(trade.drawdown) }}</td>
-                <td>
-                  <a v-if="trade.entryImage" :href="trade.entryImage" target="_blank">مشاهده</a>
-                  <span v-else>—</span>
-                </td>
-                <td>
-                  <a v-if="trade.exitImage" :href="trade.exitImage" target="_blank">مشاهده</a>
-                  <span v-else>—</span>
-                </td>
-                <td>{{ trade.marketCondition || '—' }}</td>
-                <td>
-                  <div class="row-actions">
-                    <button type="button" title="ویرایش" @click="editTrade(trade)">ویرایش</button>
-                    <button type="button" title="حذف" class="delete-action" @click="deleteTrade(trade.id)">حذف</button>
-                  </div>
-                </td>
-              </tr>
-              <tr v-if="!filteredTrades.length">
-                <td colspan="26" class="empty-state">
-                  <strong>هنوز معامله‌ای ثبت نشده است.</strong>
-                  <span>برای شروع، اولین معامله را ثبت کن.</span>
-                  <button class="journal-button primary" type="button" @click="openCreate">ثبت اولین معامله</button>
-                </td>
-              </tr>
+            <tr v-if="loading">
+              <td colspan="26" class="empty-state">
+                در حال دریافت معاملات از سرور...
+              </td>
+            </tr>
+
+            <tr v-else-if="!filteredTrades.length">
+              <td colspan="26" class="empty-state">
+                <strong>هنوز معامله‌ای ثبت نشده است.</strong>
+                <span>برای شروع، اولین معامله را ثبت کن.</span>
+                <button
+                    class="journal-button primary"
+                    type="button"
+                    @click="openCreate"
+                >
+                  ثبت اولین معامله
+                </button>
+              </td>
+            </tr>
+            <tr v-for="trade in filteredTrades" :key="trade.id">
+              <td>{{ trade.id }}</td>
+              <td class="ltr">{{ trade.entryAt || '—' }}</td>
+              <td class="symbol-cell">{{ trade.symbol }}</td>
+              <td>{{ trade.position }}</td>
+              <td>{{ trade.timeframe }}</td>
+              <td class="text-cell">{{ trade.setup || '—' }}</td>
+              <td class="ltr">{{ money(trade.entryPrice) }}</td>
+              <td class="ltr">{{ trade.quantity }}</td>
+              <td>{{ trade.leverage || '—' }}</td>
+              <td class="ltr">{{ trade.stopLoss || '—' }}</td>
+              <td class="ltr">{{ trade.takeProfit || '—' }}</td>
+              <td class="ltr">{{ trade.rr ? trade.rr.toFixed(2) : '—' }}</td>
+              <td class="ltr">{{ trade.exitAt || 'باز' }}</td>
+              <td class="ltr">{{ trade.exitPrice || '—' }}</td>
+              <td class="ltr">{{ money(trade.fees) }}</td>
+              <td class="ltr" :class="trade.pnl > 0 ? 'positive' : trade.pnl < 0 ? 'negative' : ''">
+                {{ trade.exitPrice ? money(trade.pnl) : '—' }}
+              </td>
+              <td class="ltr">{{ money(trade.capital) }}</td>
+              <td class="ltr" :class="trade.pnlPercent > 0 ? 'positive' : trade.pnlPercent < 0 ? 'negative' : ''">
+                {{ trade.exitPrice ? trade.pnlPercent.toFixed(2) + '%' : '—' }}
+              </td>
+              <td class="ltr">{{ trade.resultR || '—' }}</td>
+              <td class="text-cell">{{ trade.mistake || '—' }}</td>
+              <td class="ltr">{{ money(trade.cumulative) }}</td>
+              <td class="ltr">{{ money(trade.drawdown) }}</td>
+              <td>
+                <a v-if="trade.entryImage" :href="trade.entryImage" target="_blank">مشاهده</a>
+                <span v-else>—</span>
+              </td>
+              <td>
+                <a v-if="trade.exitImage" :href="trade.exitImage" target="_blank">مشاهده</a>
+                <span v-else>—</span>
+              </td>
+              <td>{{ trade.marketCondition || '—' }}</td>
+              <td>
+                <div class="row-actions">
+                  <button type="button" title="ویرایش" @click="editTrade(trade)">ویرایش</button>
+                  <button type="button" title="حذف" class="delete-action" @click="deleteTrade(trade.id)">حذف</button>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="!filteredTrades.length">
+              <td colspan="26" class="empty-state">
+                <strong>هنوز معامله‌ای ثبت نشده است.</strong>
+                <span>برای شروع، اولین معامله را ثبت کن.</span>
+                <button class="journal-button primary" type="button" @click="openCreate">ثبت اولین معامله</button>
+              </td>
+            </tr>
             </tbody>
           </table>
         </div>
@@ -300,8 +312,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import {computed, onMounted, reactive, ref} from 'vue'
+import axios from 'axios'
+import {useToast} from "../composables/useToast.ts";
 
+const {show} = useToast()
 defineEmits<{ close: [] }>()
 
 interface Trade {
@@ -335,13 +350,14 @@ interface Trade {
 type TradeForm = Omit<Trade, 'id' | 'rr' | 'pnl' | 'capital' | 'pnlPercent' | 'resultR' | 'cumulative' | 'drawdown'>
 
 const trades = ref<Trade[]>([])
+const loading = ref(false)
 const search = ref('')
 const positionFilter = ref('')
 const resultFilter = ref('')
 const marketFilter = ref('')
 const formOpen = ref(false)
 const editingId = ref<number | null>(null)
-const selectedExcelName = ref('')
+const excelLoading = ref(false)
 
 const emptyForm = (): TradeForm => ({
   entryAt: '',
@@ -368,8 +384,8 @@ const form = reactive<TradeForm>(emptyForm())
 function calculate(trade: TradeForm, id: number, previousCumulative = 0): Trade {
   const direction = trade.position === 'شورت' ? -1 : 1
   const pnl = trade.exitPrice
-    ? (trade.exitPrice - trade.entryPrice) * trade.quantity * direction - trade.fees
-    : 0
+      ? (trade.exitPrice - trade.entryPrice) * trade.quantity * direction - trade.fees
+      : 0
   const capital = trade.entryPrice * trade.quantity / Math.max(trade.leverage || 1, 1)
   const risk = Math.abs(trade.entryPrice - trade.stopLoss) * trade.quantity
   const reward = Math.abs(trade.takeProfit - trade.entryPrice) * trade.quantity
@@ -393,14 +409,14 @@ const orderedTrades = computed(() => [...trades.value].sort((a, b) => a.id - b.i
 const filteredTrades = computed(() => orderedTrades.value.filter(trade => {
   const query = search.value.trim().toLowerCase()
   const matchesSearch = !query ||
-    trade.symbol.toLowerCase().includes(query) ||
-    trade.setup.toLowerCase().includes(query)
+      trade.symbol.toLowerCase().includes(query) ||
+      trade.setup.toLowerCase().includes(query)
   const matchesPosition = !positionFilter.value || trade.position === positionFilter.value
   const matchesMarket = !marketFilter.value || trade.marketCondition === marketFilter.value
   const matchesResult = !resultFilter.value ||
-    (resultFilter.value === 'open' && !trade.exitPrice) ||
-    (resultFilter.value === 'win' && trade.exitPrice > 0 && trade.pnl > 0) ||
-    (resultFilter.value === 'loss' && trade.exitPrice > 0 && trade.pnl < 0)
+      (resultFilter.value === 'open' && !trade.exitPrice) ||
+      (resultFilter.value === 'win' && trade.exitPrice > 0 && trade.pnl > 0) ||
+      (resultFilter.value === 'loss' && trade.exitPrice > 0 && trade.pnl < 0)
 
   return matchesSearch && matchesPosition && matchesMarket && matchesResult
 }))
@@ -445,8 +461,8 @@ const preview = computed(() => {
   const risk = Math.abs(form.entryPrice - form.stopLoss) * form.quantity
   const reward = Math.abs(form.takeProfit - form.entryPrice) * form.quantity
   const pnl = form.exitPrice
-    ? (form.exitPrice - form.entryPrice) * form.quantity * direction - form.fees
-    : 0
+      ? (form.exitPrice - form.entryPrice) * form.quantity * direction - form.fees
+      : 0
   return {
     rr: risk ? (reward / risk).toFixed(2) : '—',
     capital: form.entryPrice * form.quantity / Math.max(form.leverage || 1, 1),
@@ -454,8 +470,88 @@ const preview = computed(() => {
   }
 })
 
+function mapBackendTrade(item: any): Trade {
+  const numberValue = (value: unknown): number => {
+    if (value === null || value === undefined || value === '') {
+      return 0
+    }
+
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : 0
+  }
+
+  return {
+    id: numberValue(item.id),
+    entryAt: item.entryAt ?? '',
+    symbol: item.symbol ?? '',
+    position: item.position ?? 'لانگ',
+    timeframe: item.timeframe ?? '',
+    setup: item.setup ?? '',
+
+    entryPrice: numberValue(item.entryPrice),
+    quantity: numberValue(item.quantity),
+    leverage: numberValue(item.leverage),
+    stopLoss: numberValue(item.stopLoss),
+    takeProfit: numberValue(item.takeProfit),
+    rr: numberValue(item.rr),
+
+    exitAt: item.exitAt ?? '',
+    exitPrice: numberValue(item.exitPrice),
+    fees: numberValue(item.fees),
+    pnl: numberValue(item.pnl),
+    capital: numberValue(item.capital),
+    pnlPercent: numberValue(item.pnlPercent),
+    resultR: numberValue(item.resultR),
+
+    mistake: item.mistake ?? '',
+    cumulative: numberValue(item.cumulative),
+    drawdown: numberValue(item.drawdown),
+
+    entryImage: item.entryImage ?? '',
+    exitImage: item.exitImage ?? '',
+    marketCondition: item.marketCondition ?? '',
+  }
+}
+
+async function fetchTrades() {
+  loading.value = true
+
+  try {
+    const response = await axios.get('/api/journal/trades', {
+      params: {
+        limit: 500,
+        offset: 0,
+      },
+    })
+
+    const backendTrades = response.data?.trades
+
+    if (!Array.isArray(backendTrades)) {
+      throw new Error('ساختار پاسخ سرور معتبر نیست.')
+    }
+
+    trades.value = backendTrades.map(mapBackendTrade)
+
+    console.log('Journal trades loaded:', trades.value)
+
+  } catch (error) {
+    console.error('Failed to fetch journal trades:', error)
+
+    const message = axios.isAxiosError(error)
+        ? error.response?.data?.detail || 'دریافت معاملات از سرور ناموفق بود.'
+        : error instanceof Error
+            ? error.message
+            : 'خطایی هنگام دریافت معاملات رخ داد.'
+
+    show(String(message), 'error')
+
+  } finally {
+    loading.value = false
+  }
+}
+
 function money(value: number): string {
-  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 }).format(value || 0)
+  return new Intl.NumberFormat('en-US', {maximumFractionDigits: 4}).format(value || 0)
 }
 
 function openCreate() {
@@ -489,16 +585,23 @@ function editTrade(trade: Trade) {
 }
 
 function saveTrade() {
-  const data = { ...form }
+  const data = {...form}
+
   if (editingId.value !== null) {
-    const index = trades.value.findIndex(trade => trade.id === editingId.value)
+    const index = trades.value.findIndex(
+        trade => trade.id === editingId.value
+    )
+
     if (index >= 0) {
       trades.value[index] = calculate(data, editingId.value)
+      show('معامله با موفقیت ویرایش شد.', 'success')
     }
   } else {
     const id = Math.max(0, ...trades.value.map(trade => trade.id)) + 1
     trades.value.push(calculate(data, id))
+    show('معامله با موفقیت ثبت شد.', 'success')
   }
+
   recalculateSequence()
   formOpen.value = false
 }
@@ -506,23 +609,26 @@ function saveTrade() {
 function recalculateSequence() {
   let cumulative = 0
   trades.value = [...trades.value]
-    .sort((a, b) => a.id - b.id)
-    .map(trade => {
-      cumulative += trade.exitPrice ? trade.pnl : 0
-      return { ...trade, cumulative }
-    })
+      .sort((a, b) => a.id - b.id)
+      .map(trade => {
+        cumulative += trade.exitPrice ? trade.pnl : 0
+        return {...trade, cumulative}
+      })
 
   let peak = 0
   trades.value = trades.value.map(trade => {
     peak = Math.max(peak, trade.cumulative)
-    return { ...trade, drawdown: Math.max(0, peak - trade.cumulative) }
+    return {...trade, drawdown: Math.max(0, peak - trade.cumulative)}
   })
 }
 
 function deleteTrade(id: number) {
   if (!window.confirm('این معامله حذف شود؟')) return
+
   trades.value = trades.value.filter(trade => trade.id !== id)
   recalculateSequence()
+
+  show('معامله با موفقیت حذف شد.', 'success')
 }
 
 function setImage(event: Event, field: 'entryImage' | 'exitImage') {
@@ -530,10 +636,87 @@ function setImage(event: Event, field: 'entryImage' | 'exitImage') {
   if (file) form[field] = URL.createObjectURL(file)
 }
 
-function selectExcel(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0]
-  selectedExcelName.value = file?.name ?? ''
+function getApiErrorMessage(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    const data = error.response?.data
+
+    if (typeof data === 'string') {
+      return data
+    }
+
+    if (typeof data?.detail === 'string') {
+      return data.detail
+    }
+
+    if (typeof data?.message === 'string') {
+      return data.message
+    }
+
+    if (Array.isArray(data?.detail)) {
+      return data.detail
+          .map((item: { msg?: string }) => item.msg)
+          .filter(Boolean)
+          .join('، ')
+    }
+  }
+
+  return 'خطایی هنگام وارد کردن فایل رخ داد.'
 }
+
+async function selectExcel(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+
+  if (!file) return
+
+  const allowedExtensions = ['xlsx', 'xls']
+  const extension = file.name.split('.').pop()?.toLowerCase()
+
+  if (!extension || !allowedExtensions.includes(extension)) {
+    show('فرمت فایل باید Excel باشد.', 'error')
+    input.value = ''
+    return
+  }
+
+  excelLoading.value = true
+
+  const formData = new FormData()
+  formData.append('file', file)
+
+  try {
+    const response = await axios.post(
+        '/api/journal/import',
+        formData
+    )
+
+    const message =
+        response.data?.message ||
+        response.data?.detail ||
+        ''
+
+    const importId = response.data?.import_id
+
+    if (message.includes('قبلاً وارد شده است')) {
+      show(
+          importId
+              ? `این فایل قبلاً وارد شده است. شناسه واردسازی: ${importId}`
+              : message,
+          'error'
+      )
+      return
+    }
+
+    show(message || 'فایل با موفقیت وارد شد.', 'success')
+    await fetchTrades()
+
+  } catch (error: unknown) {
+    show(getApiErrorMessage(error), 'error')
+  } finally {
+    excelLoading.value = false
+    input.value = ''
+  }
+}
+
 
 function exportCsv() {
   const columns: (keyof Trade)[] = [
@@ -546,17 +729,22 @@ function exportCsv() {
   const rows = [
     columns.join(','),
     ...orderedTrades.value.map(trade => columns.map(key =>
-      `"${String(trade[key] ?? '').replace('"', '""')}"`
+        `"${String(trade[key] ?? '').replace('"', '""')}"`
     ).join(',')),
   ]
-  const blob = new Blob(['\uFEFF' + rows.join('\n')], { type: 'text/csv;charset=utf-8' })
+  const blob = new Blob(['\uFEFF' + rows.join('\n')], {type: 'text/csv;charset=utf-8'})
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
   anchor.download = 'trading-journal.csv'
   anchor.click()
+  show('فایل CSV با موفقیت خروجی گرفته شد.', 'success')
   URL.revokeObjectURL(url)
 }
+
+onMounted(() => {
+  fetchTrades()
+})
 </script>
 
 <style scoped>
@@ -573,6 +761,7 @@ function exportCsv() {
   background: var(--tv-bg-primary);
   font-size: 13px;
 }
+
 .journal-header {
   display: flex;
   align-items: center;
@@ -583,16 +772,39 @@ function exportCsv() {
   border-bottom: 1px solid var(--tv-border-color);
   background: var(--tv-bg-secondary);
 }
-.journal-brand { display: flex; align-items: center; gap: 20px; }
-.journal-brand h1 { margin: 0; font-size: 19px; }
+
+.journal-brand {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.journal-brand h1 {
+  margin: 0;
+  font-size: 19px;
+}
+
 .journal-brand p, .panel-heading p, .form-header p {
   margin: 3px 0 0;
   color: var(--tv-text-secondary);
   font-size: 12px;
 }
-.back-button { color: var(--tv-text-secondary); white-space: nowrap; }
-.back-button:hover { color: var(--tv-accent); }
-.header-actions { display: flex; align-items: center; gap: 8px; }
+
+.back-button {
+  color: var(--tv-text-secondary);
+  white-space: nowrap;
+}
+
+.back-button:hover {
+  color: var(--tv-accent);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .journal-button {
   display: inline-flex;
   align-items: center;
@@ -604,28 +816,79 @@ function exportCsv() {
   font-size: 12px;
   cursor: pointer;
 }
-.journal-button.primary { color: white; background: #2962ff; border-color: #2962ff; }
-.journal-button.secondary { color: var(--tv-text-primary); background: var(--tv-surface); }
-.journal-button:hover { filter: brightness(1.12); }
-.journal-content { flex: 1; min-height: 0; overflow: auto; padding: 20px; }
+
+.journal-button.primary {
+  color: white;
+  background: #2962ff;
+  border-color: #2962ff;
+}
+
+.journal-button.secondary {
+  color: var(--tv-text-primary);
+  background: var(--tv-surface);
+}
+
+.journal-button:hover {
+  filter: brightness(1.12);
+}
+
+.journal-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px;
+}
+
 .journal-stats {
   display: grid;
   grid-template-columns: repeat(6, minmax(130px, 1fr));
   gap: 10px;
   margin-bottom: 18px;
 }
+
 .stat-card, .journal-panel, .market-performance, .condition-card {
   border: 1px solid var(--tv-border-color);
   border-radius: 7px;
   background: var(--tv-bg-secondary);
 }
-.stat-card { display: flex; flex-direction: column; gap: 7px; padding: 14px; min-height: 105px; }
-.stat-card span, .condition-card span { color: var(--tv-text-secondary); font-size: 11px; }
-.stat-card strong { font-size: 20px; direction: ltr; text-align: right; }
-.stat-card small, .condition-card small { color: var(--tv-text-secondary); font-size: 10px; }
-.positive { color: var(--tv-up-color) !important; }
-.negative { color: var(--tv-down-color) !important; }
-.journal-panel, .market-performance { margin-bottom: 18px; overflow: hidden; }
+
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px;
+  min-height: 105px;
+}
+
+.stat-card span, .condition-card span {
+  color: var(--tv-text-secondary);
+  font-size: 11px;
+}
+
+.stat-card strong {
+  font-size: 20px;
+  direction: ltr;
+  text-align: right;
+}
+
+.stat-card small, .condition-card small {
+  color: var(--tv-text-secondary);
+  font-size: 10px;
+}
+
+.positive {
+  color: var(--tv-up-color) !important;
+}
+
+.negative {
+  color: var(--tv-down-color) !important;
+}
+
+.journal-panel, .market-performance {
+  margin-bottom: 18px;
+  overflow: hidden;
+}
+
 .panel-heading {
   display: flex;
   align-items: center;
@@ -633,14 +896,24 @@ function exportCsv() {
   gap: 12px;
   padding: 15px 17px;
 }
-.panel-heading h2 { margin: 0; font-size: 15px; }
-.trade-count { color: var(--tv-text-secondary); font-size: 11px; }
+
+.panel-heading h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.trade-count {
+  color: var(--tv-text-secondary);
+  font-size: 11px;
+}
+
 .journal-filters {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   padding: 0 16px 14px;
 }
+
 .journal-filters input, .journal-filters select, .form-grid input, .form-grid select {
   min-height: 35px;
   padding: 0 10px;
@@ -650,8 +923,15 @@ function exportCsv() {
   background: var(--tv-surface);
   font: inherit;
 }
-.journal-filters input { width: min(270px, 100%); }
-.journal-filters select { min-width: 145px; }
+
+.journal-filters input {
+  width: min(270px, 100%);
+}
+
+.journal-filters select {
+  min-width: 145px;
+}
+
 .file-notice {
   display: flex;
   flex-wrap: wrap;
@@ -661,15 +941,30 @@ function exportCsv() {
   background: #2962ff12;
   font-size: 11px;
 }
-.file-notice span { color: var(--tv-text-secondary); }
-.table-scroll { width: 100%; overflow: auto; }
-table { width: 100%; min-width: 2200px; border-collapse: collapse; white-space: nowrap; }
+
+.file-notice span {
+  color: var(--tv-text-secondary);
+}
+
+.table-scroll {
+  width: 100%;
+  overflow: auto;
+}
+
+table {
+  width: 100%;
+  min-width: 2200px;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+
 th, td {
   padding: 10px 11px;
   border-top: 1px solid var(--tv-hairline);
   text-align: right;
   font-size: 11px;
 }
+
 th {
   position: sticky;
   top: 0;
@@ -678,25 +973,87 @@ th {
   background: #1b202c;
   font-weight: 500;
 }
-tbody tr:hover { background: var(--tv-bg-hover); }
-.ltr { direction: ltr; text-align: right; font-variant-numeric: tabular-nums; }
-.symbol-cell { color: var(--tv-accent); font-weight: 650; direction: ltr; text-align: right; }
-.text-cell { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
-td a { color: var(--tv-accent); text-decoration: none; }
-.row-actions { display: flex; gap: 9px; }
-.row-actions button { color: var(--tv-accent); font-size: 11px; }
-.row-actions .delete-action { color: var(--tv-down-color); }
+
+tbody tr:hover {
+  background: var(--tv-bg-hover);
+}
+
+.ltr {
+  direction: ltr;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.symbol-cell {
+  color: var(--tv-accent);
+  font-weight: 650;
+  direction: ltr;
+  text-align: right;
+}
+
+.text-cell {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+td a {
+  color: var(--tv-accent);
+  text-decoration: none;
+}
+
+.row-actions {
+  display: flex;
+  gap: 9px;
+}
+
+.row-actions button {
+  color: var(--tv-accent);
+  font-size: 11px;
+}
+
+.row-actions .delete-action {
+  color: var(--tv-down-color);
+}
+
 .empty-state {
   height: 190px;
   color: var(--tv-text-secondary);
   text-align: center;
 }
-.empty-state strong, .empty-state span { display: block; margin-bottom: 8px; }
-.empty-state .journal-button { margin-top: 7px; }
-.condition-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 0 16px 16px; }
-.condition-card { display: flex; flex-direction: column; gap: 7px; padding: 14px; }
-.condition-card strong { font-size: 15px; }
-.condition-card b { direction: ltr; text-align: right; }
+
+.empty-state strong, .empty-state span {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.empty-state .journal-button {
+  margin-top: 7px;
+}
+
+.condition-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  padding: 0 16px 16px;
+}
+
+.condition-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px;
+}
+
+.condition-card strong {
+  font-size: 15px;
+}
+
+.condition-card b {
+  direction: ltr;
+  text-align: right;
+}
+
 .journal-modal {
   position: fixed;
   inset: 0;
@@ -706,6 +1063,7 @@ td a { color: var(--tv-accent); text-decoration: none; }
   padding: 18px;
   background: #05070dcc;
 }
+
 .trade-form {
   width: min(760px, 100%);
   max-height: 92vh;
@@ -716,14 +1074,51 @@ td a { color: var(--tv-accent); text-decoration: none; }
   background: var(--tv-bg-secondary);
   box-shadow: 0 20px 70px #0009;
 }
-.form-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 18px; }
-.form-header h2 { margin: 0; font-size: 17px; }
-.close-form { color: var(--tv-text-secondary); font-size: 24px; }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.form-grid label { display: flex; flex-direction: column; gap: 6px; color: var(--tv-text-secondary); font-size: 11px; }
-.form-grid input, .form-grid select { width: 100%; min-width: 0; }
-.form-grid input[type="file"] { padding: 6px; }
-.wide-field { grid-column: 1 / -1; }
+
+.form-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.form-header h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.close-form {
+  color: var(--tv-text-secondary);
+  font-size: 24px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--tv-text-secondary);
+  font-size: 11px;
+}
+
+.form-grid input, .form-grid select {
+  width: 100%;
+  min-width: 0;
+}
+
+.form-grid input[type="file"] {
+  padding: 6px;
+}
+
+.wide-field {
+  grid-column: 1 / -1;
+}
+
 .calculation-preview {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -734,22 +1129,73 @@ td a { color: var(--tv-accent); text-decoration: none; }
   border-radius: 6px;
   background: var(--tv-surface);
 }
-.calculation-preview div { display: flex; flex-direction: column; gap: 5px; }
-.calculation-preview span { color: var(--tv-text-secondary); font-size: 10px; }
-.calculation-preview strong { font-size: 12px; }
-.form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
-@media (max-width: 1100px) {
-  .journal-stats { grid-template-columns: repeat(3, minmax(130px, 1fr)); }
+
+.calculation-preview div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
+
+.calculation-preview span {
+  color: var(--tv-text-secondary);
+  font-size: 10px;
+}
+
+.calculation-preview strong {
+  font-size: 12px;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+@media (max-width: 1100px) {
+  .journal-stats {
+    grid-template-columns: repeat(3, minmax(130px, 1fr));
+  }
+}
+
 @media (max-width: 700px) {
-  .journal-header { align-items: flex-start; flex-direction: column; padding: 12px; }
-  .journal-brand { gap: 10px; }
-  .header-actions { width: 100%; flex-wrap: wrap; }
-  .journal-content { padding: 10px; }
-  .journal-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .condition-grid { grid-template-columns: 1fr; }
-  .form-grid { grid-template-columns: 1fr; }
-  .wide-field { grid-column: auto; }
-  .calculation-preview { grid-template-columns: 1fr; }
+  .journal-header {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 12px;
+  }
+
+  .journal-brand {
+    gap: 10px;
+  }
+
+  .header-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .journal-content {
+    padding: 10px;
+  }
+
+  .journal-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .condition-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .wide-field {
+    grid-column: auto;
+  }
+
+  .calculation-preview {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

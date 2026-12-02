@@ -44,6 +44,7 @@
         v-if="journalOpen"
         @close="closeJournal"
     />
+    <ToastContainer />
   </main>
 </template>
 
@@ -72,6 +73,7 @@ import {
 } from './services/chart-settings.service'
 import type {WorkspacePanel} from './types'
 import TradingJournal from "./views/TradingJournal.vue";
+import ToastContainer from "./components/common/ToastContainer.vue";
 
 const market = useMarketStore()
 const breakpoint = window.matchMedia('(max-width: 850px)')

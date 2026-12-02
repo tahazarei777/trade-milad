@@ -1,0 +1,88 @@
+
+import axios from 'axios'
+
+export interface JournalTradeDto {
+  id: number
+  tradeNumber: number | null
+  entryAt: string
+  symbol: string
+  position: string
+  timeframe: string
+  setup: string
+  entryPrice: string | null
+  quantity: string | null
+  leverage: string | null
+  stopLoss: string | null
+  takeProfit: string | null
+  rr: string | null
+  exitAt: string
+  exitPrice: string | null
+  fees: string | null
+  pnl: string | null
+  capital: string | null
+  pnlPercent: string | null
+  resultR: string | null
+  mistake: string
+  cumulative: string | null
+  drawdown: string | null
+  entryImage: string
+  exitImage: string
+  marketCondition: string
+}
+
+export interface JournalImportResult {
+  success: boolean
+  message: string
+  batchId: number
+  fileName: string
+  totalRows: number
+  importedRows: number
+  rejectedRows: number
+  missingColumns: string[]
+  rowErrors: Array<{
+    row: number
+    errors: string[]
+  }>
+  initialCapitalUsd: string | null
+  screenshotDirectory: string
+  screenshotExtension: string
+}
+
+export interface JournalTradesResponse {
+  total: number
+  limit: number
+  offset: number
+  trades: JournalTradeDto[]
+}
+
+const journalApi = axios.create({
+  baseURL: '/api/journal',
+})
+
+export async function importJournalExcel(
+  file: File,
+): Promise<JournalImportResult> {
+  const formData = new FormData()
+  formData.append('file', file)
+
+  const response = await journalApi.post<JournalImportResult>(
+    '/import',
+    formData,
+  )
+
+  return response.data
+}
+
+export async function getJournalTrades(): Promise<JournalTradesResponse> {
+  const response = await journalApi.get<JournalTradesResponse>(
+    '/trades',
+    {
+      params: {
+        limit: 5000,
+        offset: 0,
+      },
+    },
+  )
+
+  return response.data
+}
