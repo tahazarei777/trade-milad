@@ -1,4 +1,3 @@
-
 import os
 
 os.environ.setdefault(
@@ -9,7 +8,6 @@ os.environ.setdefault(
 import django
 
 django.setup()
-
 
 import logging
 
@@ -44,6 +42,10 @@ from app.presentation.websockets.market import (
 from app.presentation.websockets.order_book import (
     router as order_book_websocket_router,
 )
+from app.presentation.api.journal import (
+    router as journal_router,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -75,7 +77,6 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -87,7 +88,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
 app.include_router(market_api.router)
 app.include_router(market_websocket_router)
 app.include_router(order_book_websocket_router)
@@ -95,8 +95,11 @@ app.include_router(drawings_router)
 app.include_router(drawing_tool_settings_router)
 app.include_router(chart_settings_router)
 app.include_router(liquidations_router)
+app.include_router(journal_router)
 from app.plugins.loader import register_plugins
+
 register_plugins(app)
+
 
 @app.get("/health")
 async def health_check():
@@ -123,6 +126,7 @@ async def health_check():
             else 0
         ),
     }
+
 
 # TRADE_DESKTOP_STATIC_BEGIN
 # Serve the production Vue build from the same origin as the API/WebSocket.

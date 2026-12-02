@@ -21,6 +21,7 @@ class PersistenceConfig(AppConfig):
             "chart_setting",
             "market_sync_state",
             "price_alert",
+            "journal_trade",
         )
 
         for module_name in model_modules:
