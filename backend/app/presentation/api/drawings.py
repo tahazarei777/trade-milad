@@ -6,7 +6,7 @@ from app.application.use_cases.drawings.delete_drawing import DeleteDrawing
 from app.application.use_cases.drawings.get_drawings import GetDrawings
 from app.application.use_cases.drawings.save_drawing import SaveDrawing
 from app.application.use_cases.drawings.update_drawing import UpdateDrawing
-from app.domain.entities.drawing import Drawing, DrawingLockedError, SYMBOL_SCOPE
+from app.domain.entities.drawing import Drawing, DrawingConflictError, DrawingLockedError, SYMBOL_SCOPE
 from app.domain.value_objects.timeframe import Timeframe
 from app.infrastructure.persistence.django_app.repositories.drawing_repository import DjangoDrawingRepository
 from app.presentation.schemas.drawing import (
@@ -67,7 +67,7 @@ async def update_drawing(drawing_id: UUID, payload: DrawingUpdateRequest):
     changes = payload.model_dump(exclude_unset=True)
     try:
         drawing = await UpdateDrawing(repository).execute(drawing_id, **changes)
-    except DrawingLockedError as exc:
+    except (DrawingLockedError, DrawingConflictError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

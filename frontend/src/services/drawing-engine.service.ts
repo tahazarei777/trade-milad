@@ -1,13 +1,19 @@
 ﻿import {
   DrawingManager,
+  defaultStyleFor,
+  findOverlaySpec,
   setDefaultStyleOverride,
+  type DataPoint,
   type Drawing,
   type DrawingKind,
   type MagnetMode,
 } from 'lightweight-charts-drawing'
 
-import type { IChartApi, ISeriesApi } from 'lightweight-charts'
-import { getDrawingToolContentDefaults, getDrawingToolStyleDefaults, getPositionToolSettings, type DrawingSettingsForm } from './drawing-settings.service'
+import type { IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts'
+import {
+  drawingKindFromToolId, drawingTimeInSeconds, getDrawingToolContentDefaults, getDrawingToolStyleDefaults,
+  getPositionToolSettings, isPositionKind, positionPriceErrors, type DrawingSettingsForm,
+} from './drawing-settings.service'
 
 type MarketIdentity = {
   exchange: string
@@ -25,26 +31,10 @@ type ServerDrawing = {
   z_index: number
 }
 
+type DrawingPayload = Omit<ServerDrawing, 'id'> & MarketIdentity
+
 type NoticeLevel = 'info' | 'success' | 'warning' | 'error'
 type Notify = (title: string, message: string, level?: NoticeLevel) => void
-
-const TOOL_KIND_BY_ID: Record<string, DrawingKind> = {
-  line: 'trend-line',
-  segment: 'trend-line',
-  trend_line: 'trend-line',
-  ray: 'ray',
-  horizontal_ray: 'horizontal-ray',
-  horizontal_line: 'horizontal-line',
-  vertical_line: 'vertical-line',
-  cross_line: 'cross-line',
-  measure: 'price-range',
-  price_range: 'price-range',
-  date_range: 'date-range',
-  date_price_range: 'date-and-price-range',
-  long_position: 'long-position',
-  short_position: 'short-position',
-  text: 'text',
-}
 
 const TOOLBAR_ID_BY_KIND: Record<string, string> = {
   'trend-line': 'trend_line',
@@ -61,38 +51,10 @@ const TOOLBAR_ID_BY_KIND: Record<string, string> = {
   text: 'text',
 }
 
-const SUPPORTED_KINDS = new Set<string>([
-  'trend-line', 'ray', 'info-line', 'extended-line', 'trend-angle',
-  'horizontal-line', 'horizontal-ray', 'vertical-line', 'cross-line',
-  'parallel-channel', 'regression-trend', 'flat-top-bottom',
-  'disjoint-channel', 'pitchfork', 'schiff-pitchfork',
-  'modified-schiff-pitchfork', 'inside-pitchfork', 'fib-retracement',
-  'trend-based-fib-extension', 'fib-channel', 'fib-time-zone',
-  'fib-speed-resistance-fan', 'trend-based-fib-time', 'fib-circles',
-  'fib-spiral', 'fib-speed-resistance-arcs', 'fib-wedge', 'pitchfan',
-  'gann-box', 'gann-square-fixed', 'gann-square', 'gann-fan',
-  'xabcd-pattern', 'cypher-pattern', 'head-and-shoulders',
-  'abcd-pattern', 'triangle-pattern', 'three-drives-pattern',
-  'elliott-impulse', 'elliott-correction', 'elliott-triangle',
-  'elliott-double-combo', 'elliott-triple-combo', 'cyclic-lines',
-  'time-cycles', 'sine-line', 'long-position', 'short-position',
-  'position-forecast', 'bar-pattern', 'ghost-feed', 'sector',
-  'anchored-vwap', 'fixed-range-volume-profile',
-  'anchored-volume-profile', 'price-range', 'date-range',
-  'date-and-price-range', 'brush', 'highlighter', 'arrow-marker',
-  'arrow', 'arrow-mark-up', 'arrow-mark-down', 'rectangle',
-  'rotated-rectangle', 'path', 'circle', 'ellipse', 'polyline',
-  'triangle', 'arc', 'curve', 'double-curve', 'text', 'note',
-  'price-note', 'pin', 'table', 'callout', 'comment', 'price-label',
-  'signpost', 'flag-mark', 'image', 'font-icon',
-])
-
-const ONE_POINT_KINDS = new Set<string>([
-  'horizontal-line', 'horizontal-ray', 'vertical-line', 'cross-line',
-  'arrow-mark-up', 'arrow-mark-down', 'price-label', 'flag-mark',
-  'text', 'pin', 'comment', 'signpost', 'font-icon', 'table', 'image',
-  'anchored-vwap', 'anchored-volume-profile',
-])
+const GEOMETRY_FIELDS = [
+  'text', 'name', 'glyph', 'fmt', 'anchored', 'closed', 'image', 'pattern', 'ghost', 'visibility', 'group', 'owner',
+] as const satisfies ReadonlyArray<keyof Drawing>
+const PATCH_FIELDS = ['geometry', 'style', 'is_visible', 'is_locked', 'z_index'] as const
 
 function timeframeToInterval(timeframe: string): string {
   const values: Record<string, string> = {
@@ -103,43 +65,28 @@ function timeframeToInterval(timeframe: string): string {
   return values[timeframe] ?? timeframe
 }
 
-function normalizeTime(value: any): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return Math.floor(value > 10_000_000_000 ? value / 1000 : value)
-  }
-
-  if (typeof value === 'string') {
-    const numeric = Number(value)
-    if (Number.isFinite(numeric)) return normalizeTime(numeric)
-
-    const parsed = Date.parse(value)
-    return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null
-  }
-
-  if (
-    value &&
-    typeof value === 'object' &&
-    'year' in value &&
-    'month' in value &&
-    'day' in value
-  ) {
-    return Math.floor(Date.UTC(value.year, value.month - 1, value.day) / 1000)
-  }
-
-  return null
+function readPoints(raw: unknown): DataPoint[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap(point => {
+    const time = drawingTimeInSeconds(point?.time)
+    const value = point?.price
+    const price = typeof value === 'string' && value.trim() ? Number(value) : value
+    if (time === null || !Number.isFinite(price)) return []
+    return [{ ...point, time: time as UTCTimestamp, price }]
+  })
 }
 
 function normalizeKind(rawToolId: string): DrawingKind | null {
-  const direct = TOOL_KIND_BY_ID[rawToolId]
-  if (direct) return direct
-
-  const candidate = rawToolId.replace(/_/g, '-')
-  return SUPPORTED_KINDS.has(candidate) ? candidate as DrawingKind : null
+  const kind = drawingKindFromToolId(rawToolId)
+  return findOverlaySpec(kind)?.kind ?? null
 }
 
-// function cloneJson<T>(value: T): T {
-//   return JSON.parse(JSON.stringify(value)) as T
-// }
+function storedPointCount(kind: DrawingKind, placementPoints: number): number {
+  if (isPositionKind(kind)) return 2
+  if (kind === 'curve') return 3
+  if (kind === 'double-curve') return 4
+  return placementPoints
+}
 
 export class DrawingEngineHost {
   private manager: DrawingManager | null = null
@@ -213,7 +160,6 @@ export class DrawingEngineHost {
     this.attachManagerEvents()
     window.addEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.addEventListener('trade:drawing-action', this.onDrawingAction)
-    window.addEventListener('trade:drawing-settings-apply', this.onDrawingSettingsApply)
     window.addEventListener('trade:drawing-settings-dismiss', this.onDrawingSettingsDismiss)
     window.addEventListener('trade:drawing-object-action', this.onDrawingObjectAction)
     const updateSelectionPosition = () => this.scheduleSelectedDrawingSettingsPosition()
@@ -370,7 +316,7 @@ export class DrawingEngineHost {
     const rect = this.chart.chartElement().getBoundingClientRect()
     const points = Array.isArray(drawing.points) ? drawing.points : []
     const coordinates: Array<{ x: number; y: number }> = points.flatMap((point: any) => {
-      const time = normalizeTime(point?.time)
+      const time = drawingTimeInSeconds(point?.time)
       const price = Number(point?.price)
       const x = time === null ? null : this.chart.timeScale().timeToCoordinate(time as any)
       const y = Number.isFinite(price) ? this.series.priceToCoordinate(price) : null
@@ -517,105 +463,66 @@ export class DrawingEngineHost {
     }))
   }
 
-  private readonly onDrawingSettingsApply = (event: Event): void => {
-    if (!this.manager) return
+  saveDrawingSettings(drawingId: string, values: DrawingSettingsForm): Promise<void> {
+    return this.enqueuePersist(async () => {
+      const manager = this.manager
+      const drawing = manager?.get(drawingId)
+      if (!manager || !drawing || this.stopping) {
+        throw new Error('این شکل دیگر روی چارت وجود ندارد.')
+      }
+      if (drawing.locked) throw new Error('ابتدا قفل این شکل را باز کنید.')
 
-    const detail = (event as CustomEvent<{
-      drawingId?: string
-      values?: DrawingSettingsForm
-    }>).detail
-    if (!detail?.drawingId || !detail.values) return
-
-    const drawing = this.manager.get(detail.drawingId)
-    if (!drawing) {
-      this.notify('تنظیمات ترسیم', 'این شکل دیگر روی چارت وجود ندارد.', 'warning')
-      return
-    }
-    if (drawing.locked) {
-      this.notify('ترسیم قفل‌شده', 'ابتدا قفل این شکل را باز کن.', 'warning')
-      return
-    }
-
-    const values = detail.values
-    const style: Drawing['style'] = {
-      ...drawing.style,
-      ...values.style,
-    }
-
-    // Copy dynamic level definitions so the edit is included in this single update.
-    if (Array.isArray(values.style.levels)) {
-      style.levels = values.style.levels.map(level => ({ ...level }))
-    }
-    if (Array.isArray(values.style.vLevels)) {
-      style.vLevels = values.style.vLevels.map(level => ({ ...level }))
-    }
-
-    const textPatch = values.text.length > 0 || drawing.text !== undefined
-      ? { text: values.text }
-      : {}
-    const trimmedName = values.name.trim()
-    const namePatch = trimmedName.length > 0 || drawing.name !== undefined
-      ? { name: trimmedName || undefined }
-      : {}
-
-    let updated: Drawing
-
-    if (drawing.kind === 'long-position' || drawing.kind === 'short-position') {
-      const isLong = drawing.kind === 'long-position'
-      const entryPrice = values.entryPrice
-      const stopPrice = values.stopPrice
-      const targetPrice = values.targetPrice
-      const validPrices = [entryPrice, stopPrice, targetPrice]
-        .every(value => Number.isFinite(value) && value > 0)
-      const validDirection = isLong
-        ? stopPrice < entryPrice && targetPrice > entryPrice
-        : targetPrice < entryPrice && stopPrice > entryPrice
-      const validRisk = [
-        values.accountSize,
-        values.riskPercent,
-        values.leverage,
-        values.lotSize,
-      ].every(value => Number.isFinite(value) && value > 0)
-        && values.riskPercent <= 100
-
-      if (!validPrices || !validDirection || !validRisk || drawing.points.length !== 2) {
-        this.notify('تنظیمات موقعیت', 'قیمت ورود، حد سود، حد ضرر یا مقادیر ریسک معتبر نیستند.', 'warning')
-        return
+      const style = { ...drawing.style, ...values.style }
+      const kind = drawing.kind
+      const isPosition = isPositionKind(kind)
+      if (isPosition) {
+        const priceError = Object.values(positionPriceErrors(kind, values))[0]
+        if (priceError) throw new Error(priceError)
+        style.stopLevel = Math.abs(values.entryPrice - values.stopPrice)
+        style.profitLevel = Math.abs(values.targetPrice - values.entryPrice)
+        style.accountSize = values.accountSize
+        style.riskPercent = values.riskPercent
+        style.leverage = values.leverage
+        style.lotSize = values.lotSize
       }
 
-      // Position drawings are placed with one click but store two price anchors.
-      const points: typeof drawing.points = [
-        { ...drawing.points[0], price: entryPrice },
-        { ...drawing.points[1], price: entryPrice },
-      ]
+      const originalTime = drawingTimeInSeconds(drawing.points[0].time)
+      const reference = values.points[0]
+      const freehand = findOverlaySpec(drawing.kind)?.freehand === true
+      const timeOffset = freehand && originalTime !== null && reference?.time != null
+        ? reference.time - originalTime : 0
+      const priceOffset = freehand && reference ? reference.price - drawing.points[0].price : 0
+      let moved = false
+      const points = drawing.points.map((point, index) => {
+        const original = drawingTimeInSeconds(point.time)
+        const time = freehand && original !== null ? original + timeOffset : values.points[index]?.time
+        const price = isPosition ? values.entryPrice
+          : freehand ? point.price + priceOffset : values.points[index]?.price
+        if (time == null || !Number.isFinite(time) || Math.abs(time) > 8.64e12 ||
+            price === undefined || !Number.isFinite(price)) {
+          throw new Error('زمان یا قیمت یکی از مختصات معتبر نیست.')
+        }
+        if (time !== original || price !== point.price) moved = true
+        return { ...point, time: time as UTCTimestamp, price }
+      })
 
-      // Stop and target are price offsets from the entry anchor.
-      style.stopLevel = Math.abs(entryPrice - stopPrice)
-      style.profitLevel = Math.abs(targetPrice - entryPrice)
-      style.accountSize = values.accountSize
-      style.riskPercent = values.riskPercent
-      style.leverage = values.leverage
-      style.lotSize = values.lotSize
-
-      updated = {
+      // Mapping preserves the number and order of the tool's anchors.
+      const updated = {
         ...drawing,
         points,
         style,
-        ...textPatch,
-        ...namePatch,
-      }
-    } else {
-      // Preserve the original point tuple for every non-position drawing.
-      updated = {
-        ...drawing,
-        style,
-        ...textPatch,
-        ...namePatch,
-      }
-    }
+        text: values.text || (drawing.text !== undefined ? '' : undefined),
+        name: values.name.trim() || undefined,
+        anchored: moved ? undefined : drawing.anchored,
+      } as Drawing
 
-    this.manager.update(updated)
-    this.notify('تنظیمات ترسیم', 'تغییرات روی همین شکل اعمال و ذخیره شد.', 'success')
+      const layer = manager.drawings().indexOf(drawing)
+      await this.persistDrawing(updated, layer)
+      if (manager.get(drawingId) === drawing) {
+        manager.update(updated)
+        this.pushHistorySnapshot()
+      }
+    })
   }
 
   private readonly onToolSelect = (event: Event): void => {
@@ -733,67 +640,41 @@ export class DrawingEngineHost {
         if (this.stopping || this.destroyed || !this.manager) break
 
         const kind = normalizeKind(row.tool_id)
-        const rawPoints = Array.isArray(row.geometry?.points)
-          ? row.geometry.points
-          : []
-
-        if (!kind || rawPoints.length === 0) {
+        const spec = kind && findOverlaySpec(kind)
+        if (!kind || !spec) {
           skipped += 1
           continue
         }
 
-        const points = rawPoints
-          .map((point: any) => ({
-            time: normalizeTime(point?.time),
-            price: Number(point?.price),
-          }))
-          .filter((point: any) =>
-            point.time !== null && Number.isFinite(point.price),
-          )
-
-        const storedExtraPoints = Array.isArray(row.geometry?.legacyExtraPoints)
-          ? row.geometry.legacyExtraPoints
-              .map((point: any) => ({
-                time: normalizeTime(point?.time),
-                price: Number(point?.price),
-              }))
-              .filter((point: any) =>
-                point.time !== null && Number.isFinite(point.price),
-              )
-          : []
-
-        const pointLimit = ONE_POINT_KINDS.has(kind) ? 1 : 2
-        if (points.length < pointLimit) {
+        // Older releases moved anchors after the second point into legacyExtraPoints.
+        const points = [...readPoints(row.geometry?.points), ...readPoints(row.geometry?.legacyExtraPoints)]
+        const expected = storedPointCount(kind, spec.pointCount)
+        if (points.length < expected) {
           skipped += 1
           continue
         }
+        const pointLimit = spec.variableLength || spec.freehand ? points.length : expected
 
         const geometryExtras = { ...(row.geometry ?? {}) }
         delete geometryExtras.points
         delete geometryExtras.version
-        delete geometryExtras.text
-        delete geometryExtras.glyph
         delete geometryExtras.legacyExtraPoints
 
         const loadedDrawing: Record<string, any> = {
           kind,
           points: points.slice(0, pointLimit),
+          style: { ...defaultStyleFor(kind), ...row.style },
           hidden: row.is_visible === false,
           locked: row.is_locked === true,
           legacyToolId: row.tool_id,
-          legacyExtraPoints: [
-            ...points.slice(pointLimit),
-            ...storedExtraPoints,
-          ],
+          legacyExtraPoints: points.slice(pointLimit),
           legacyGeometryExtras: geometryExtras,
         }
 
-        if (row.style && typeof row.style === 'object' && Object.keys(row.style).length) {
-          loadedDrawing.style = row.style
+        for (const key of GEOMETRY_FIELDS) {
+          if (geometryExtras[key] !== undefined) loadedDrawing[key] = geometryExtras[key]
+          delete geometryExtras[key]
         }
-        if (row.geometry?.text !== undefined) loadedDrawing.text = row.geometry.text
-        if (row.geometry?.glyph !== undefined) loadedDrawing.glyph = row.geometry.glyph
-        if (row.geometry?.name !== undefined) loadedDrawing.name = row.geometry.name
 
         const managerId = this.manager.add(loadedDrawing as any)
 
@@ -899,27 +780,24 @@ export class DrawingEngineHost {
     }
   }
 
-  private toApiPayload(drawing: any, zIndex: number): Record<string, any> {
+  private toApiPayload(drawing: Drawing & {
+    legacyToolId?: string
+    legacyExtraPoints?: DataPoint[]
+    legacyGeometryExtras?: Record<string, unknown>
+  }, zIndex: number): DrawingPayload {
     const market = this.getMarket()
-    const points = (Array.isArray(drawing.points) ? drawing.points : [])
-      .map((point: any) => ({
-        time: normalizeTime(point.time),
-        price: Number(point.price),
-      }))
-      .filter((point: any) => point.time !== null && Number.isFinite(point.price))
-
     const geometry: Record<string, any> = {
       ...(drawing.legacyGeometryExtras ?? {}),
       version: 1,
-      points,
+      points: readPoints(drawing.points),
     }
 
     if (Array.isArray(drawing.legacyExtraPoints) && drawing.legacyExtraPoints.length) {
       geometry.legacyExtraPoints = drawing.legacyExtraPoints
     }
-    if (drawing.text !== undefined) geometry.text = drawing.text
-    if (drawing.glyph !== undefined) geometry.glyph = drawing.glyph
-    if (drawing.name !== undefined) geometry.name = drawing.name
+    for (const key of GEOMETRY_FIELDS) {
+      if (drawing[key] !== undefined) geometry[key] = drawing[key]
+    }
 
     return {
       exchange: market.exchange,
@@ -937,7 +815,7 @@ export class DrawingEngineHost {
   private async persistSnapshot(): Promise<void> {
     if (!this.manager) return
 
-    const drawings = [...this.manager.drawings()] as any[]
+    const drawings = [...this.manager.drawings()]
     const currentIds = new Set(drawings.map(drawing => drawing.id))
 
     // Delete server records whose local drawings no longer exist.
@@ -956,92 +834,65 @@ export class DrawingEngineHost {
       this.serverSnapshots.delete(localId)
     }
 
-    for (let index = 0; index < drawings.length; index += 1) {
-      const drawing = drawings[index]
-      const body = this.toApiPayload(drawing, index)
-      const serverId = this.serverIds.get(drawing.id)
-
-      const serializedBody = JSON.stringify(body)
-
-      if (serverId) {
-        if (this.serverSnapshots.get(drawing.id) === serializedBody) continue
-
-        const previousBody = this.serverSnapshots.get(drawing.id)
-          ? JSON.parse(this.serverSnapshots.get(drawing.id) as string)
-          : null
-
-        let patchBody: Record<string, any> = {
-          geometry: body.geometry,
-          style: body.style,
-          is_visible: body.is_visible,
-          is_locked: body.is_locked,
-          z_index: body.z_index,
-        }
-
-        if (drawing.locked === true && previousBody) {
-          const onlyVisibilityChanged =
-            JSON.stringify(previousBody.geometry) === JSON.stringify(body.geometry) &&
-            JSON.stringify(previousBody.style) === JSON.stringify(body.style) &&
-            previousBody.z_index === body.z_index &&
-            previousBody.is_locked === body.is_locked
-
-          if (!onlyVisibilityChanged) {
-            this.notify(
-              'ترسیم قفل‌شده',
-              'تغییر ترسیم قفل‌شده ذخیره نشد.',
-              'warning',
-            )
-            continue
-          }
-
-          patchBody = { is_visible: body.is_visible }
-        } else if (previousBody?.is_locked === true && body.is_locked === false) {
-          patchBody = { is_locked: false }
-        }
-
-        const response = await fetch(
-          `${this.apiRoot}/${encodeURIComponent(serverId)}`,
-          {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(patchBody),
-          },
-        )
-
-        if (response.ok) {
-          this.serverSnapshots.set(drawing.id, serializedBody)
-          continue
-        }
-        if (response.status !== 404) {
-          throw new Error(`ذخیره تغییرات ترسیم ناموفق بود (${response.status})`)
-        }
-
-        this.serverIds.delete(drawing.id)
-        this.serverSnapshots.delete(drawing.id)
+    let saveError: unknown
+    for (const [index, drawing] of drawings.entries()) {
+      try {
+        await this.persistDrawing(drawing, index)
+      } catch (error) {
+        saveError ??= error
       }
-
-      const createResponse = await fetch(this.apiRoot, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-
-      if (!createResponse.ok) {
-        throw new Error(`ذخیره ترسیم جدید ناموفق بود (${createResponse.status})`)
-      }
-
-      const saved = await createResponse.json() as { id?: string }
-      if (!saved.id) throw new Error('پاسخ سرور شناسه ترسیم جدید را ندارد.')
-      this.serverIds.set(drawing.id, String(saved.id))
-      this.serverSnapshots.set(drawing.id, serializedBody)
     }
+    if (saveError) throw saveError
+  }
+
+  private async persistDrawing(drawing: Drawing, index: number): Promise<void> {
+    const body = this.toApiPayload(drawing, index)
+    const serialized = JSON.stringify(body)
+    const snapshot = this.serverSnapshots.get(drawing.id)
+    const serverId = this.serverIds.get(drawing.id)
+    const headers = { 'Content-Type': 'application/json' }
+    if (serverId) {
+      if (snapshot === serialized) return
+      const previous: DrawingPayload | undefined = snapshot ? JSON.parse(snapshot) : undefined
+      const locked = previous?.is_locked && body.is_locked
+      const fields = locked ? ['is_visible'] as const : PATCH_FIELDS
+      const patch = Object.fromEntries(fields
+        .filter(key => JSON.stringify(previous?.[key]) !== JSON.stringify(body[key]))
+        .map(key => [key, body[key]]))
+      if (!Object.keys(patch).length) return
+
+      const response = await fetch(`${this.apiRoot}/${encodeURIComponent(serverId)}`, {
+        method: 'PATCH', headers, body: JSON.stringify(patch), signal: AbortSignal.timeout(12000),
+      })
+      if (response.ok) {
+        this.serverSnapshots.set(drawing.id, locked ? JSON.stringify({ ...previous, ...patch }) : serialized)
+        return
+      }
+      if (response.status === 409) throw new Error('ترسیم در سرور قفل شده یا هم‌زمان تغییر کرده است.')
+      if (response.status !== 404) throw new Error(`ذخیره تغییرات ترسیم ناموفق بود (${response.status})`)
+      this.serverIds.delete(drawing.id)
+      this.serverSnapshots.delete(drawing.id)
+    }
+
+    const response = await fetch(this.apiRoot, {
+      method: 'POST', headers, body: serialized, signal: AbortSignal.timeout(12000),
+    })
+    if (!response.ok) throw new Error(`ذخیره ترسیم جدید ناموفق بود (${response.status})`)
+    const saved = await response.json() as { id?: string }
+    if (!saved.id) throw new Error('پاسخ سرور شناسه ترسیم جدید را ندارد.')
+    this.serverIds.set(drawing.id, saved.id)
+    this.serverSnapshots.set(drawing.id, serialized)
+  }
+
+  private enqueuePersist(operation: () => Promise<void>): Promise<void> {
+    const job = this.persistQueue.then(operation)
+    this.persistQueue = job.catch(() => {})
+    return job
   }
 
   private persistAll(): Promise<void> {
     if (!this.manager || this.destroyed) return Promise.resolve()
-
-    const job = this.persistQueue.then(() => this.persistSnapshot())
-    this.persistQueue = job.catch(error => {
+    return this.enqueuePersist(() => this.persistSnapshot()).catch(error => {
       this.notify(
         'ذخیره ترسیم‌ها',
         error instanceof Error ? error.message : 'ذخیره ترسیم‌ها ناموفق بود.',
@@ -1049,7 +900,6 @@ export class DrawingEngineHost {
       )
     })
 
-    return this.persistQueue
   }
 
   private editText(drawing: Drawing): void {
@@ -1204,7 +1054,6 @@ export class DrawingEngineHost {
 
     window.removeEventListener('trade:drawing-tool-select', this.onToolSelect)
     window.removeEventListener('trade:drawing-action', this.onDrawingAction)
-    window.removeEventListener('trade:drawing-settings-apply', this.onDrawingSettingsApply)
     window.removeEventListener('trade:drawing-settings-dismiss', this.onDrawingSettingsDismiss)
     window.removeEventListener('trade:drawing-object-action', this.onDrawingObjectAction)
     window.removeEventListener('keydown', this.onUndoRedoKey)

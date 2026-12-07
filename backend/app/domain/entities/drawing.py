@@ -8,6 +8,7 @@ import re
 from typing import Any
 from uuid import UUID, uuid4
 
+from app.domain.value_objects.drawing_settings import validate_drawing_geometry, validate_drawing_style
 from app.domain.value_objects.timeframe import Timeframe
 
 MAX_GEOMETRY_BYTES = 64 * 1024
@@ -34,6 +35,10 @@ class DrawingType(str, Enum):
 
 class DrawingLockedError(ValueError):
     """Raised when a locked drawing is modified."""
+
+
+class DrawingConflictError(ValueError):
+    """Raised when a drawing keeps changing while an update is retried."""
 
 
 def _validate_json_value(value: Any, depth: int = 0) -> None:
@@ -147,22 +152,20 @@ class Drawing:
         if self.is_locked and is_locked is not False:
             if geometry is not None or style is not None or z_index is not None:
                 raise DrawingLockedError("Drawing is locked")
-        if is_locked is False:
-            self.is_locked = False
         if geometry is not None:
-            self.geometry = normalize_json_object(geometry, field_name="geometry", max_bytes=MAX_GEOMETRY_BYTES)
+            geometry = normalize_json_object(geometry, field_name="geometry", max_bytes=MAX_GEOMETRY_BYTES)
+            validate_drawing_geometry(self.tool_id, geometry)
         if style is not None:
-            self.style = normalize_json_object(style, field_name="style", max_bytes=MAX_STYLE_BYTES)
-        if is_visible is not None:
-            if not isinstance(is_visible, bool):
-                raise ValueError("is_visible must be boolean")
-            self.is_visible = is_visible
-        if z_index is not None:
-            if isinstance(z_index, bool) or not isinstance(z_index, int) or z_index < 0:
-                raise ValueError("z_index must be a non-negative integer")
-            self.z_index = z_index
-        if is_locked is not None:
-            if not isinstance(is_locked, bool):
-                raise ValueError("is_locked must be boolean")
-            self.is_locked = is_locked
+            style = normalize_json_object(style, field_name="style", max_bytes=MAX_STYLE_BYTES)
+            validate_drawing_style(self.tool_id, style, self.style)
+        if is_visible is not None and not isinstance(is_visible, bool):
+            raise ValueError("is_visible must be boolean")
+        if z_index is not None and (type(z_index) is not int or z_index < 0):
+            raise ValueError("z_index must be a non-negative integer")
+        if is_locked is not None and not isinstance(is_locked, bool):
+            raise ValueError("is_locked must be boolean")
+        for field_name, value in (("geometry", geometry), ("style", style), ("is_visible", is_visible),
+                                  ("z_index", z_index), ("is_locked", is_locked)):
+            if value is not None:
+                setattr(self, field_name, value)
         self.updated_at = utc_now()

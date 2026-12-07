@@ -148,7 +148,7 @@ import {
   type DrawingSettingsForm,
 } from '../services/drawing-settings.service'
 import type { Drawing, DrawingKind } from 'lightweight-charts-drawing'
-import {computed, onBeforeUnmount, onMounted, ref, watch,} from 'vue'
+import {computed, onBeforeUnmount, onMounted, ref, toRaw, watch,} from 'vue'
 
 import {type LoadedTool, loadPlugins, type PluginContext, tools,} from '../plugins/plugin_loader'
 
@@ -467,7 +467,7 @@ function handleDrawingSettingsRequest(event: Event): void {
   drawing?: Drawing
   position?: { x: number; y: number }
 }>).detail
-  const drawing = detail?.drawing
+  const drawing = detail?.drawing && toRaw(detail.drawing)
   if (!drawing?.id || !drawing.kind) return
 
   try {
@@ -542,10 +542,7 @@ function handleDrawingObjectPosition(event: Event): void {
       settingsDialog.value?.mode === 'drawing' &&
       settingsDialog.value.drawingId === detail.drawingId
   ) {
-    settingsDialog.value = {
-      ...settingsDialog.value,
-      position: detail.position,
-    }
+    settingsDialog.value.position = detail.position
   }
 }
 
@@ -589,30 +586,25 @@ function closeFocusedDrawingActions(): void {
 
 async function saveSettings(values: DrawingSettingsForm): Promise<void> {
   const dialog = settingsDialog.value
-  if (!dialog) return
+  if (!dialog || dialog.saving) return
+  dialog.saving = true
+  dialog.saveError = ''
 
-  if (dialog.mode === 'tool') {
-    try {
+  try {
+    if (dialog.mode === 'tool') {
       await saveDrawingToolSettingsToServer(dialog.toolId, values)
       showNotification('تنظیمات ابزار', 'تنظیمات پیش‌فرض این ابزار در پایگاه داده ذخیره شد.', 'success')
-    } catch (error) {
-      showNotification(
-          'ذخیره تنظیمات',
-          error instanceof Error ? error.message : 'ذخیره تنظیمات ناموفق بود.',
-          'warning',
-      )
-      return
+    } else if (dialog.drawingId) {
+      if (!drawingEngineHost) throw new Error('چارت برای ذخیرهٔ ترسیم در دسترس نیست.')
+      await drawingEngineHost.saveDrawingSettings(dialog.drawingId, values)
+      showNotification('تنظیمات ترسیم', 'تغییرات روی چارت اعمال و در پایگاه داده ذخیره شد.', 'success')
     }
-  } else if (dialog.drawingId) {
-    window.dispatchEvent(new CustomEvent('trade:drawing-settings-apply', {
-      detail: {drawingId: dialog.drawingId, values},
-    }))
-    window.dispatchEvent(new CustomEvent('trade:drawing-settings-dismiss', {
-      detail: {drawingId: dialog.drawingId},
-    }))
+    if (settingsDialog.value === dialog) closeSettingsDialog()
+  } catch (error) {
+    dialog.saveError = error instanceof Error ? error.message : 'ذخیره تنظیمات ناموفق بود.'
+  } finally {
+    dialog.saving = false
   }
-
-  settingsDialog.value = null
 }
 
 const pendingDrawingTool = ref<string | null | undefined>(

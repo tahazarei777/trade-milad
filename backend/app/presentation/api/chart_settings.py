@@ -8,6 +8,7 @@ from django.utils.dateparse import parse_datetime
 from fastapi import APIRouter, Header, HTTPException, Path
 
 from app.domain.entities.drawing import normalize_json_object
+from app.domain.value_objects.drawing_settings import DRAWING_SETTINGS_PREFIX, validate_drawing_tool_defaults
 from app.infrastructure.persistence.django_app.models.chart_setting import ChartSetting
 from app.presentation.schemas.chart_setting import (
     ChartSettingResponse,
@@ -111,6 +112,8 @@ async def update_chart_setting(
             field_name="settings",
             max_bytes=MAX_SETTINGS_BYTES,
         )
+        if key.startswith(DRAWING_SETTINGS_PREFIX):
+            validate_drawing_tool_defaults(key.removeprefix(DRAWING_SETTINGS_PREFIX), settings)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

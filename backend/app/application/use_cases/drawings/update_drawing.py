@@ -20,13 +20,4 @@ class UpdateDrawing:
         **changes,
     ) -> Drawing | None:
 
-        drawing = await self.repository.get_by_id(
-            drawing_id
-        )
-
-        if drawing is None:
-            return None
-
-        drawing.update(**changes)
-
-        return await self.repository.save(drawing)
+        return await self.repository.update(drawing_id, **changes)

@@ -21,6 +21,9 @@ class DrawingRepository(Protocol):
     ) -> Drawing | None:
         ...
 
+    async def update(self, drawing_id: UUID, **changes) -> Drawing | None:
+        ...
+
     async def get_by_market(
         self,
         *,

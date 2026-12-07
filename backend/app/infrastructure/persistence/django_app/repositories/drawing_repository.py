@@ -5,7 +5,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from app.application.ports.drawing_repository import DrawingRepository
-from app.domain.entities.drawing import Drawing as DomainDrawing, SYMBOL_SCOPE
+from app.domain.entities.drawing import Drawing as DomainDrawing, DrawingConflictError, SYMBOL_SCOPE
 from app.infrastructure.persistence.django_app.models.drawing import Drawing as DrawingModel
 
 
@@ -32,13 +32,28 @@ class DjangoDrawingRepository(DrawingRepository):
             )
         return self._to_domain(instance)
 
-    async def get_by_id(self, drawing_id: UUID) -> DomainDrawing | None:
-        return await self._get_by_id_sync(drawing_id)
-
     @sync_to_async(thread_sensitive=True)
+    def get_by_id(self, drawing_id: UUID) -> DomainDrawing | None:
+        return self._get_by_id_sync(drawing_id)
+
     def _get_by_id_sync(self, drawing_id: UUID) -> DomainDrawing | None:
         instance = DrawingModel.objects.filter(id=drawing_id).first()
         return self._to_domain(instance) if instance else None
+
+    @sync_to_async(thread_sensitive=True)
+    def update(self, drawing_id: UUID, **changes) -> DomainDrawing | None:
+        for _ in range(5):
+            drawing = self._get_by_id_sync(drawing_id)
+            if drawing is None:
+                return None
+            revision = drawing.updated_at
+            drawing.update(**changes)
+            fields = {key: getattr(drawing, key) for key, value in changes.items() if value is not None}
+            if DrawingModel.objects.filter(id=drawing_id, updated_at=revision).update(
+                **fields, updated_at=drawing.updated_at,
+            ):
+                return drawing
+        raise DrawingConflictError("Drawing changed during the update")
 
     async def get_by_market(self, *, exchange: str, symbol: str, timeframe: str) -> list[DomainDrawing]:
         return await self._get_by_market_sync(exchange=exchange, symbol=symbol, timeframe=timeframe)

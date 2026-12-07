@@ -340,11 +340,11 @@ export function buildDrawingSettingsTabs(
     });
   }
 
-  if (mode === "drawing" && !overlaySpec?.freehand && !overlaySpec?.variableLength) {
+  if (mode === "drawing") {
     tabs.push({
       id: "coordinates",
       label: "مختصات",
-      fields: buildCoordinateFields(kind, values.points.length),
+      fields: buildCoordinateFields(kind, overlaySpec?.freehand ? 1 : values.points.length),
     });
   }
 

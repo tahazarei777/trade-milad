@@ -73,15 +73,13 @@ export async function importJournalExcel(
   return response.data
 }
 
-export async function getJournalTrades(): Promise<JournalTradesResponse> {
+export async function getJournalTrades(
+  params = {limit: 5000, offset: 0},
+  signal?: AbortSignal,
+): Promise<JournalTradesResponse> {
   const response = await journalApi.get<JournalTradesResponse>(
     '/trades',
-    {
-      params: {
-        limit: 5000,
-        offset: 0,
-      },
-    },
+    {params, signal},
   )
 
   return response.data
