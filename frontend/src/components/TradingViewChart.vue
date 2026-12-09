@@ -1,6 +1,24 @@
 
 <template>
-  <div ref="chartEl" class="tv-chart-container" role="region" aria-label="نمودار قیمت و حجم معاملات"></div>
+  <div ref="chartEl" class="tv-chart-container" role="region" aria-label="نمودار قیمت و حجم معاملات">
+    <div
+      v-if="selectedRegion"
+      class="region-selection"
+      :style="selectionBoxStyle"
+      aria-hidden="true"
+    ></div>
+    <div
+      v-if="selectedRegion?.complete"
+      class="region-actions"
+      :style="selectionActionsStyle"
+      data-no-chart-pan
+      @pointerdown.stop
+      @contextmenu.stop.prevent
+    >
+      <button type="button" @click.stop="zoomToSelectedRegion">بزرگ‌نمایی محدوده</button>
+      <button type="button" class="secondary" @click.stop="clearSelectedRegion">لغو</button>
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -60,9 +78,62 @@ const chartCtx = useChartContextStore()
 const emit = defineEmits<{
   (event: 'near-history-start'): void
   (event: 'inspect', time: number | null): void
+  (event: 'region-selected', region: { from: number; to: number; minPrice: number; maxPrice: number }): void
+  (event: 'region-zoom'): void
 }>()
 
 const chartEl = ref<HTMLElement | null>(null)
+
+interface RegionSelection {
+  left: number
+  top: number
+  width: number
+  height: number
+  from: number
+  to: number
+  lowPrice: number
+  highPrice: number
+  complete: boolean
+}
+
+interface RegionPoint {
+  x: number
+  y: number
+  logical: number
+  price: number
+}
+
+interface RegionDrag {
+  pointerId: number
+  startX: number
+  startY: number
+  startLogical: number
+  startPrice: number
+}
+
+const selectedRegion = ref<RegionSelection | null>(null)
+let regionDrag: RegionDrag | null = null
+
+const selectionBoxStyle = computed(() => {
+  const region = selectedRegion.value
+  return region ? {
+    left: `${region.left}px`,
+    top: `${region.top}px`,
+    width: `${region.width}px`,
+    height: `${region.height}px`,
+  } : {}
+})
+
+const selectionActionsStyle = computed(() => {
+  const region = selectedRegion.value
+  if (!region) return {}
+  const width = chartEl.value?.clientWidth ?? 200
+  const height = chartEl.value?.clientHeight ?? 50
+  return {
+    left: `${Math.max(8, Math.min(region.left, width - 190))}px`,
+    top: `${Math.max(8, Math.min(region.top + region.height + 8, height - 42))}px`,
+  }
+})
 
 const HISTORY_LOAD_THRESHOLD = 20
 
@@ -293,6 +364,7 @@ function renderCandles(nextCandles: Candle[]): void {
     renderedMarketKey !== props.marketKey
 
   if (marketChanged) {
+    clearSelectedRegion()
     renderedMarketKey = props.marketKey
 
     // A new market must never inherit the old market's logical viewport.
@@ -587,6 +659,12 @@ function initializeChart(): void {
       isFreePan: () => props.freePan,
     },
   )
+
+  chartEl.value.addEventListener('pointerdown', onRegionPointerDown)
+  window.addEventListener('pointermove', onRegionPointerMove, { passive: false })
+  window.addEventListener('pointerup', onRegionPointerUp)
+  window.addEventListener('pointercancel', cancelRegionDrag)
+  window.addEventListener('blur', cancelRegionDrag)
 }
 
 function resetView(): void {
@@ -599,6 +677,157 @@ function resetView(): void {
 
 function scrollToLatest(): void {
   chart?.timeScale().scrollToRealTime()
+}
+
+
+function getRegionPoint(event: PointerEvent, clampToPlot = false): RegionPoint | null {
+  if (!chart || !series || !chartEl.value) return null
+
+  const rect = chartEl.value.getBoundingClientRect()
+  const timeScale = chart.timeScale()
+  const maxX = Math.min(timeScale.width(), chartEl.value.clientWidth)
+  const maxY = Math.max(1, chartEl.value.clientHeight - timeScale.height())
+  let x = event.clientX - rect.left
+  let y = event.clientY - rect.top
+
+  if (clampToPlot) {
+    x = Math.max(0, Math.min(maxX, x))
+    y = Math.max(0, Math.min(maxY, y))
+  } else if (x < 0 || x > maxX || y < 0 || y > maxY) {
+    return null
+  }
+
+  const logical = timeScale.coordinateToLogical(x)
+  const price = series.coordinateToPrice(y)
+  if (
+    logical === null ||
+    price === null ||
+    !Number.isFinite(logical) ||
+    !Number.isFinite(price)
+  ) return null
+
+  return { x, y, logical, price }
+}
+
+function updateRegion(point: RegionPoint): void {
+  if (!regionDrag || !selectedRegion.value) return
+
+  const drag = regionDrag
+  const left = Math.min(drag.startX, point.x)
+  const top = Math.min(drag.startY, point.y)
+  selectedRegion.value = {
+    ...selectedRegion.value,
+    left,
+    top,
+    width: Math.abs(point.x - drag.startX),
+    height: Math.abs(point.y - drag.startY),
+    from: Math.min(drag.startLogical, point.logical),
+    to: Math.max(drag.startLogical, point.logical),
+    lowPrice: Math.min(drag.startPrice, point.price),
+    highPrice: Math.max(drag.startPrice, point.price),
+  }
+}
+
+function onRegionPointerDown(event: PointerEvent): void {
+  if (event.pointerType !== 'mouse' || event.button !== 2 || !chart || !series) return
+  const target = event.target instanceof Element ? event.target : null
+  if (target?.closest('button, input, select, textarea, [data-no-chart-pan]')) return
+
+  const point = getRegionPoint(event)
+  if (!point) return
+
+  regionDrag = {
+    pointerId: event.pointerId,
+    startX: point.x,
+    startY: point.y,
+    startLogical: point.logical,
+    startPrice: point.price,
+  }
+  selectedRegion.value = {
+    left: point.x,
+    top: point.y,
+    width: 0,
+    height: 0,
+    from: point.logical,
+    to: point.logical,
+    lowPrice: point.price,
+    highPrice: point.price,
+    complete: false,
+  }
+
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+function onRegionPointerMove(event: PointerEvent): void {
+  if (!regionDrag || event.pointerId !== regionDrag.pointerId) return
+  const point = getRegionPoint(event, true)
+  if (!point) return
+  updateRegion(point)
+  event.preventDefault()
+}
+
+function onRegionPointerUp(event: PointerEvent): void {
+  if (!regionDrag || event.pointerId !== regionDrag.pointerId) return
+
+  const point = getRegionPoint(event, true)
+  if (point) updateRegion(point)
+  regionDrag = null
+
+  const region = selectedRegion.value
+  if (
+    !region ||
+    !point ||
+    region.width < 8 ||
+    region.height < 8 ||
+    region.to <= region.from ||
+    region.highPrice <= region.lowPrice
+  ) {
+    clearSelectedRegion()
+    return
+  }
+
+  selectedRegion.value = { ...region, complete: true }
+  emit('region-selected', {
+    from: region.from,
+    to: region.to,
+    minPrice: region.lowPrice,
+    maxPrice: region.highPrice,
+  })
+  event.preventDefault()
+}
+
+function cancelRegionDrag(): void {
+  if (!regionDrag) return
+  regionDrag = null
+  clearSelectedRegion()
+}
+
+function clearSelectedRegion(): void {
+  regionDrag = null
+  selectedRegion.value = null
+}
+
+function zoomToSelectedRegion(): void {
+  const region = selectedRegion.value
+  if (!chart || !region?.complete) return
+
+  const timePadding = Math.max((region.to - region.from) * 0.06, 0.25)
+  chart.timeScale().setVisibleLogicalRange({
+    from: region.from - timePadding,
+    to: region.to + timePadding,
+  })
+
+  const pricePadding = (region.highPrice - region.lowPrice) * 0.08
+  const priceScale = chart.priceScale('right')
+  priceScale.applyOptions({ autoScale: false })
+  priceScale.setVisibleRange({
+    from: region.lowPrice - pricePadding,
+    to: region.highPrice + pricePadding,
+  })
+
+  emit('region-zoom')
+  clearSelectedRegion()
 }
 
 function inspectCandle(event: MouseEventParams) {
@@ -717,6 +946,13 @@ onMounted(() => {
 onBeforeUnmount(() => {
   chartCtx.clear()
 
+  chartEl.value?.removeEventListener('pointerdown', onRegionPointerDown)
+  window.removeEventListener('pointermove', onRegionPointerMove)
+  window.removeEventListener('pointerup', onRegionPointerUp)
+  window.removeEventListener('pointercancel', cancelRegionDrag)
+  window.removeEventListener('blur', cancelRegionDrag)
+  clearSelectedRegion()
+
   detachPriceControl?.()
 
   if (series && livePriceLine) {
@@ -760,6 +996,48 @@ onBeforeUnmount(() => {
 
   min-height: 0;
   overflow: hidden;
+}
+
+.region-selection {
+  position: absolute;
+  z-index: 20;
+  pointer-events: none;
+  border: 1px solid #528bff;
+  background: rgba(82, 139, 255, 0.16);
+  box-shadow: 0 0 0 1px rgba(82, 139, 255, 0.12);
+}
+
+.region-actions {
+  position: absolute;
+  z-index: 21;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid var(--tv-border-color, #363b48);
+  border-radius: 6px;
+  background: var(--tv-surface, #171b26);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  direction: rtl;
+}
+
+.region-actions button {
+  padding: 5px 8px;
+  border-radius: 4px;
+  color: #fff;
+  background: var(--tv-accent, #2962ff);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.region-actions button.secondary {
+  color: var(--tv-text-primary, #d1d4dc);
+  background: transparent;
+}
+
+.region-actions button:hover {
+  filter: brightness(1.12);
 }
 
 </style>
