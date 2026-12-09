@@ -101,6 +101,24 @@ export class DrawingEngineHost {
     private readonly unsubscribers: Array<() => void> = []
     private readonly apiRoot = '/api/drawings'
 
+    private getTimeframeSeconds(): number {
+        const tf = this.getMarket().timeframe
+        const map: Record<string, number> = {
+            '1m': 60,
+            '5m': 300,
+            '15m': 900,
+            '30m': 1800,
+            '1h': 3600,
+            '4h': 14400,
+            '8h': 28800,
+            '12h': 43200,
+            '1d': 86400,
+            '1w': 604800,
+            '1M': 2592000,
+        }
+        return map[tf] ?? 3600
+    }
+
     private readonly chart: IChartApi
     private readonly series: ISeriesApi<any>
     private readonly container: HTMLElement
@@ -141,16 +159,12 @@ export class DrawingEngineHost {
 
     async start(): Promise<void> {
         const market = this.getMarket()
-
-        // Preserve the app's gold drawing colour while retaining the library's
-        // per-tool factory defaults for the other style properties.
         setDefaultStyleOverride((kind) => ({
             color: '#f0b90b',
             width: 2,
             lineStyle: 'solid',
             ...getDrawingToolStyleDefaults(kind),
         }))
-
         // Register before DrawingManager so this capture listener gets the
         // selected-object double-click before its built-in text-edit listener.
         this.container.addEventListener('dblclick', this.onDrawingDoubleClick, true)
@@ -158,8 +172,10 @@ export class DrawingEngineHost {
         window.addEventListener('trade:drawing-action', this.onDrawingAction)
         window.addEventListener('trade:drawing-settings-dismiss', this.onDrawingSettingsDismiss)
         window.addEventListener('trade:drawing-object-action', this.onDrawingObjectAction)
-
         window.addEventListener('keydown', this.onUndoRedoKey)
+        window.addEventListener('keydown', this.onCtrlDKey)
+        this.container.addEventListener('pointerdown', this.onContainerPointerDownForCtrl, true)
+        this.container.addEventListener('pointerup', this.onContainerPointerUpForCtrl, true)
         window.addEventListener('trade:drawing-select-region', this.onSelectRegion)
         window.addEventListener('trade:drawing-delete-selected', this.onDeleteSelected)
         this.manager = new DrawingManager(this.chart, this.series, {
@@ -411,7 +427,7 @@ export class DrawingEngineHost {
 
         const detail = (event as CustomEvent<{
             drawingId?: string
-            action?: 'delete' | 'hide' | 'toggle-lock'
+            action?: 'delete' | 'hide' | 'toggle-lock' | 'duplicate'
         }>).detail
         const drawingId = detail?.drawingId
         const action = detail?.action
@@ -421,6 +437,9 @@ export class DrawingEngineHost {
         if (!drawing) return
 
         switch (action) {
+            case 'duplicate':
+                this.duplicateDrawing(drawing)
+                break
             case 'delete':
                 this.manager.remove(drawingId)
                 break
@@ -438,6 +457,128 @@ export class DrawingEngineHost {
                 this.emitSelectedDrawingSettings(this.manager.selection())
                 break
         }
+    }
+
+    private duplicateDrawing(source: any): string | null {
+        if (!this.manager || !source) return null
+        const points: Array<{ time: any; price: any }> = Array.isArray(source.points)
+            ? source.points
+            : []
+        if (!points.length) return null
+        const times = points
+            .map((p: any) => drawingTimeInSeconds(p?.time))
+            .filter((t: any): t is number => t !== null && Number.isFinite(t))
+        const prices = points
+            .map((p: any) => Number(p?.price))
+            .filter((p: any) => Number.isFinite(p))
+        const isHorizontal = prices.length > 0 && prices.every(p => p === prices[0])
+        const timeframeSec = this.getTimeframeSeconds()
+        let timeOffsetSec = 0
+        if (!isHorizontal) {
+            if (times.length >= 2) {
+                const span = Math.max(...times) - Math.min(...times)
+                const gapSec = timeframeSec * 3
+                timeOffsetSec = span + gapSec
+            } else {
+                timeOffsetSec = timeframeSec * 5
+            }
+        }
+        const priceRef = prices[0]
+        let priceOffset = 0
+        if (priceRef && priceRef > 0) {
+            const ratio = isHorizontal ? 0.02 : 0.0005
+            priceOffset = priceRef * ratio
+        }
+
+        const {id: _oldId, ...rest} = source
+
+        const newPoints = points.map((point: any) => {
+            const oldTime = drawingTimeInSeconds(point?.time)
+            const newTime = oldTime !== null && !isHorizontal
+                ? (oldTime + timeOffsetSec) as UTCTimestamp
+                : point.time
+
+            const oldPrice = Number(point?.price)
+            const newPrice = Number.isFinite(oldPrice)
+                ? oldPrice + priceOffset
+                : point.price
+
+            return {...point, time: newTime, price: newPrice}
+        })
+
+        const copy = {
+            ...rest,
+            points: newPoints,
+            locked: false,
+            hidden: false,
+            name: typeof rest.name === 'string' && rest.name.trim()
+                ? `${rest.name} (کپی)`
+                : rest.name,
+        }
+
+        const newId = this.manager.add(copy as any)
+        if (!newId) return null
+
+        this.manager.select([newId])
+
+        this.pushHistorySnapshot()
+        this.schedulePersist()
+
+        return newId
+    }
+
+    private readonly onCtrlDKey = (event: KeyboardEvent): void => {
+        if (!(event.ctrlKey || event.metaKey)) return
+        if (event.key.toLowerCase() !== 'd') return
+        if (!this.manager) return
+
+        const selected = [...this.manager.selection()]
+        if (!selected.length) return
+
+        event.preventDefault()
+        event.stopPropagation()
+
+        for (const id of selected) {
+            const drawing = this.manager.get(id) as any
+            if (!drawing || drawing.locked === true) continue
+            this.duplicateDrawing(drawing)
+        }
+    }
+
+    private ctrlClickActive = false
+    private ctrlClickStartX = 0
+    private ctrlClickStartY = 0
+
+    private readonly onContainerPointerDownForCtrl = (event: PointerEvent): void => {
+        if (!event.ctrlKey || event.button !== 0 || !this.manager) {
+            this.ctrlClickActive = false
+            return
+        }
+        this.ctrlClickActive = true
+        this.ctrlClickStartX = event.clientX
+        this.ctrlClickStartY = event.clientY
+    }
+
+    private readonly onContainerPointerUpForCtrl = (event: PointerEvent): void => {
+        if (!this.ctrlClickActive || !this.manager) {
+            this.ctrlClickActive = false
+            return
+        }
+        this.ctrlClickActive = false
+
+        const dx = Math.abs(event.clientX - this.ctrlClickStartX)
+        const dy = Math.abs(event.clientY - this.ctrlClickStartY)
+        if (dx > 4 || dy > 4) return
+        requestAnimationFrame(() => {
+            if (!this.manager) return
+            const selected = this.manager.selection()
+            if (selected.length !== 1) return
+
+            const drawing = this.manager.get(selected[0]) as any
+            if (!drawing || drawing.locked === true) return
+
+            this.duplicateDrawing(drawing)
+        })
     }
     private readonly onSelectRegion = (event: Event): void => {
         if (!this.manager) return
@@ -1142,9 +1283,12 @@ export class DrawingEngineHost {
         window.removeEventListener('trade:drawing-action', this.onDrawingAction)
         window.removeEventListener('trade:drawing-settings-dismiss', this.onDrawingSettingsDismiss)
         window.removeEventListener('trade:drawing-object-action', this.onDrawingObjectAction)
-        window.removeEventListener('keydown', this.onUndoRedoKey)
         window.removeEventListener('trade:drawing-select-region', this.onSelectRegion)
         window.removeEventListener('trade:drawing-delete-selected', this.onDeleteSelected)
+        window.removeEventListener('keydown', this.onUndoRedoKey)
+        window.removeEventListener('keydown', this.onCtrlDKey)
+        this.container.removeEventListener('pointerdown', this.onContainerPointerDownForCtrl, true)
+        this.container.removeEventListener('pointerup', this.onContainerPointerUpForCtrl, true)
         if (this.persistTimer !== null) {
             window.clearTimeout(this.persistTimer)
             this.persistTimer = null

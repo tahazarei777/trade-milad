@@ -39,8 +39,8 @@ interface DrawingObjectSummary {
   locked?: boolean
 }
 
-type ActionId = 'delete' | 'hide' | 'toggle-lock' | 'settings'
-type ActionIcon = 'trash' | 'eyeOff' | 'lock' | 'unlock' | 'settings'
+type ActionId = 'delete' | 'hide' | 'toggle-lock' | 'settings' | 'duplicate'
+type ActionIcon = 'trash' | 'eyeOff' | 'lock' | 'unlock' | 'settings' | 'copy'
 
 interface ActionItem {
   id: ActionId
@@ -67,6 +67,7 @@ const rootEl = ref<HTMLElement | null>(null)
 const size = reactive({width: 140, height: 38})
 
 const actions = computed<ActionItem[]>(() => [
+  {id: 'duplicate', label: 'کپی (Ctrl+D)', icon: 'copy'},
   {id: 'delete', label: 'حذف', icon: 'trash', danger: true},
   {id: 'hide', label: 'پنهان کردن', icon: 'eyeOff'},
   {
@@ -94,11 +95,9 @@ const panelStyle = computed(() => {
 
   const {x, y} = props.position
 
-  // بالا-چپ نقطه، با فاصله از آن (بیرون از شکل)
   let left = x - size.width - GAP - SHIFT_X
   let top = y - size.height - GAP - SHIFT_Y
 
-  // اگر از لبه‌ها بیرون زد، داخل صفحه نگه داشته شود
   const maxLeft = window.innerWidth - size.width - VIEWPORT_MARGIN
   const maxTop = window.innerHeight - size.height - VIEWPORT_MARGIN
 

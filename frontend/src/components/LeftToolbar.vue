@@ -72,7 +72,18 @@
               :disabled="!drawingPluginReady"
               @click="handleCategoryItem(item)"
           >
-            <span class="item-icon">{{ item.icon }}</span>
+            <DrawingToolIcon
+                v-if="item.kind === 'tool'"
+                :kind="item.id"
+                :size="20"
+                class="item-icon"
+            />
+            <UiIcon
+                v-else
+                :name="actionIconName(item.id)"
+                :size="18"
+                class="item-icon"
+            />
 
             <span class="item-label">
               {{ item.label }}
@@ -144,10 +155,10 @@ import DrawingObjectActions from './DrawingObjectActions.vue'
 import {
   buildDrawingSettingsForm,
   drawingKindFromToolId,
-  saveDrawingToolSettingsToServer,
   type DrawingSettingsForm,
+  saveDrawingToolSettingsToServer,
 } from '../services/drawing-settings.service'
-import type { Drawing, DrawingKind } from 'lightweight-charts-drawing'
+import type {Drawing, DrawingKind} from 'lightweight-charts-drawing'
 import {computed, onBeforeUnmount, onMounted, ref, toRaw, watch,} from 'vue'
 
 import {type LoadedTool, loadPlugins, type PluginContext, tools,} from '../plugins/plugin_loader'
@@ -155,6 +166,7 @@ import {type LoadedTool, loadPlugins, type PluginContext, tools,} from '../plugi
 import {useChartContextStore} from '../stores/chart_context_store'
 import {useMarketStore} from '../stores/market_store'
 import {DrawingEngineHost} from '../services/drawing-engine.service'
+import DrawingToolIcon from './DrawingToolIcon.vue'
 
 const DRAWING_PLUGIN_ID = 'drawing-tools'
 
@@ -170,14 +182,14 @@ interface DrawingToolItem {
   kind: 'tool'
   id: string
   label: string
-  icon: string
+  // icon: string
 }
 
 interface DrawingActionItem {
   kind: 'action'
   id: string
   label: string
-  icon: string
+  // icon: string
   action: DrawingAction
 }
 
@@ -201,14 +213,14 @@ const categories: ToolbarCategory[] = [
     id: 'lines',
     label: 'خطوط و روندها',
     items: [
-      {kind: 'tool', id: 'line', label: 'خط', icon: '／'},
-      {kind: 'tool', id: 'segment', label: 'پاره‌خط', icon: '╱'},
-      {kind: 'tool', id: 'trend_line', label: 'خط روند', icon: '⌁'},
-      {kind: 'tool', id: 'ray', label: 'نیم‌خط', icon: '↗'},
-      {kind: 'tool', id: 'horizontal_ray', label: 'نیم‌خط افقی', icon: '⟶'},
-      {kind: 'tool', id: 'horizontal_line', label: 'خط افقی', icon: '―'},
-      {kind: 'tool', id: 'vertical_line', label: 'خط عمودی', icon: '│'},
-      {kind: 'tool', id: 'cross_line', label: 'خط متقاطع', icon: '＋'},
+      {kind: 'tool', id: 'line', label: 'خط'},
+      {kind: 'tool', id: 'segment', label: 'پاره‌خط'},
+      {kind: 'tool', id: 'trend_line', label: 'خط روند'},
+      {kind: 'tool', id: 'ray', label: 'نیم‌خط'},
+      {kind: 'tool', id: 'horizontal_ray', label: 'نیم‌خط افقی'},
+      {kind: 'tool', id: 'horizontal_line', label: 'خط افقی'},
+      {kind: 'tool', id: 'vertical_line', label: 'خط عمودی'},
+      {kind: 'tool', id: 'cross_line', label: 'خط متقاطع'},
     ],
   },
 
@@ -216,14 +228,14 @@ const categories: ToolbarCategory[] = [
     id: 'measure',
     label: 'اندازه‌گیری',
     items: [
-      {kind: 'tool', id: 'measure', label: 'اندازه‌گیری', icon: '↔'},
-      {kind: 'tool', id: 'price_range', label: 'محدوده قیمت', icon: '↕'},
-      {kind: 'tool', id: 'date_range', label: 'محدوده زمانی', icon: '▥'},
+      {kind: 'tool', id: 'measure', label: 'اندازه‌گیری'},
+      {kind: 'tool', id: 'price_range', label: 'محدوده قیمت'},
+      {kind: 'tool', id: 'date_range', label: 'محدوده زمانی'},
       {
         kind: 'tool',
         id: 'date_price_range',
         label: 'محدوده زمان و قیمت',
-        icon: '▧',
+
       },
     ],
   },
@@ -236,13 +248,13 @@ const categories: ToolbarCategory[] = [
         kind: 'tool',
         id: 'long_position',
         label: 'موقعیت خرید (Long)',
-        icon: '↗',
+
       },
       {
         kind: 'tool',
         id: 'short_position',
         label: 'موقعیت فروش (Short)',
-        icon: '↘',
+
       },
     ],
   },
@@ -255,7 +267,7 @@ const categories: ToolbarCategory[] = [
         kind: 'tool',
         id: 'text',
         label: 'افزودن متن',
-        icon: 'T',
+
       },
     ],
   },
@@ -264,94 +276,94 @@ const categories: ToolbarCategory[] = [
     id: 'fibonacci',
     label: 'فیبوناچی و گن',
     items: [
-      {kind: 'tool', id: 'fib_retracement', label: 'فیبوناچی اصلاحی', icon: 'F'},
-      {kind: 'tool', id: 'trend_based_fib_extension', label: 'فیبوناچی گسترشی', icon: 'F+'},
-      {kind: 'tool', id: 'fib_channel', label: 'کانال فیبوناچی', icon: '║'},
-      {kind: 'tool', id: 'fib_time_zone', label: 'ناحیه زمانی فیبوناچی', icon: 'T'},
-      {kind: 'tool', id: 'fib_circles', label: 'دایره‌های فیبوناچی', icon: '◯'},
-      {kind: 'tool', id: 'fib_spiral', label: 'مارپیچ فیبوناچی', icon: '◎'},
-      {kind: 'tool', id: 'fib_speed_resistance_fan', label: 'بادبزن فیبوناچی', icon: '◁'},
-      {kind: 'tool', id: 'fib_speed_resistance_arcs', label: 'قوس فیبوناچی', icon: '⌒'},
-      {kind: 'tool', id: 'fib_wedge', label: 'گوه فیبوناچی', icon: '◿'},
-      {kind: 'tool', id: 'gann_fan', label: 'بادبزن گن', icon: '⌁'},
-      {kind: 'tool', id: 'gann_box', label: 'جعبه گن', icon: '▣'},
-      {kind: 'tool', id: 'gann_square', label: 'مربع گن', icon: '□'},
-      {kind: 'tool', id: 'gann_square_fixed', label: 'مربع ثابت گن', icon: '▢'},
-      {kind: 'tool', id: 'pitchfan', label: 'بادبزن پیچ', icon: '◁'},
+      {kind: 'tool', id: 'fib_retracement', label: 'فیبوناچی اصلاحی'},
+      {kind: 'tool', id: 'trend_based_fib_extension', label: 'فیبوناچی گسترشی'},
+      {kind: 'tool', id: 'fib_channel', label: 'کانال فیبوناچی'},
+      {kind: 'tool', id: 'fib_time_zone', label: 'ناحیه زمانی فیبوناچی'},
+      {kind: 'tool', id: 'fib_circles', label: 'دایره‌های فیبوناچی'},
+      {kind: 'tool', id: 'fib_spiral', label: 'مارپیچ فیبوناچی'},
+      {kind: 'tool', id: 'fib_speed_resistance_fan', label: 'بادبزن فیبوناچی'},
+      {kind: 'tool', id: 'fib_speed_resistance_arcs', label: 'قوس فیبوناچی'},
+      {kind: 'tool', id: 'fib_wedge', label: 'گوه فیبوناچی'},
+      {kind: 'tool', id: 'gann_fan', label: 'بادبزن گن'},
+      {kind: 'tool', id: 'gann_box', label: 'جعبه گن'},
+      {kind: 'tool', id: 'gann_square', label: 'مربع گن'},
+      {kind: 'tool', id: 'gann_square_fixed', label: 'مربع ثابت گن'},
+      {kind: 'tool', id: 'pitchfan', label: 'بادبزن پیچ'},
     ],
   },
   {
     id: 'channels',
     label: 'کانال‌ها و چنگال‌ها',
     items: [
-      {kind: 'tool', id: 'parallel_channel', label: 'کانال موازی', icon: '∥'},
-      {kind: 'tool', id: 'regression_trend', label: 'روند رگرسیون', icon: '╱'},
-      {kind: 'tool', id: 'disjoint_channel', label: 'کانال جداشده', icon: '∥'},
-      {kind: 'tool', id: 'flat_top_bottom', label: 'سقف و کف تخت', icon: '⊓'},
-      {kind: 'tool', id: 'pitchfork', label: 'چنگال اندروز', icon: '⋔'},
-      {kind: 'tool', id: 'schiff_pitchfork', label: 'چنگال شیف', icon: '⋔'},
-      {kind: 'tool', id: 'modified_schiff_pitchfork', label: 'چنگال شیف اصلاح‌شده', icon: '⋔'},
-      {kind: 'tool', id: 'inside_pitchfork', label: 'چنگال داخلی', icon: '⋔'},
+      {kind: 'tool', id: 'parallel_channel', label: 'کانال موازی'},
+      {kind: 'tool', id: 'regression_trend', label: 'روند رگرسیون'},
+      {kind: 'tool', id: 'disjoint_channel', label: 'کانال جداشده'},
+      {kind: 'tool', id: 'flat_top_bottom', label: 'سقف و کف تخت'},
+      {kind: 'tool', id: 'pitchfork', label: 'چنگال اندروز'},
+      {kind: 'tool', id: 'schiff_pitchfork', label: 'چنگال شیف'},
+      {kind: 'tool', id: 'modified_schiff_pitchfork', label: 'چنگال شیف اصلاح‌شده'},
+      {kind: 'tool', id: 'inside_pitchfork', label: 'چنگال داخلی'},
     ],
   },
   {
     id: 'shapes',
     label: 'اشکال و فلش‌ها',
     items: [
-      {kind: 'tool', id: 'rectangle', label: 'مستطیل', icon: '□'},
-      {kind: 'tool', id: 'rotated_rectangle', label: 'مستطیل چرخیده', icon: '▱'},
-      {kind: 'tool', id: 'circle', label: 'دایره', icon: '○'},
-      {kind: 'tool', id: 'ellipse', label: 'بیضی', icon: '⬭'},
-      {kind: 'tool', id: 'triangle', label: 'مثلث', icon: '△'},
-      {kind: 'tool', id: 'arrow', label: 'فلش', icon: '↗'},
-      {kind: 'tool', id: 'arrow_marker', label: 'فلش دو نقطه‌ای', icon: '➤'},
-      {kind: 'tool', id: 'arrow_mark_up', label: 'فلش رو به بالا', icon: '↑'},
-      {kind: 'tool', id: 'arrow_mark_down', label: 'فلش رو به پایین', icon: '↓'},
-      {kind: 'tool', id: 'brush', label: 'قلم آزاد', icon: '✎'},
-      {kind: 'tool', id: 'highlighter', label: 'هایلایتر', icon: '▰'},
-      {kind: 'tool', id: 'polyline', label: 'خط چندبخشی', icon: '⌁'},
-      {kind: 'tool', id: 'path', label: 'مسیر آزاد', icon: '〰'},
-      {kind: 'tool', id: 'arc', label: 'کمان', icon: '⌒'},
-      {kind: 'tool', id: 'curve', label: 'منحنی', icon: '∿'},
-      {kind: 'tool', id: 'double_curve', label: 'منحنی دوگانه', icon: '∿∿'},
+      {kind: 'tool', id: 'rectangle', label: 'مستطیل'},
+      {kind: 'tool', id: 'rotated_rectangle', label: 'مستطیل چرخیده'},
+      {kind: 'tool', id: 'circle', label: 'دایره'},
+      {kind: 'tool', id: 'ellipse', label: 'بیضی'},
+      {kind: 'tool', id: 'triangle', label: 'مثلث'},
+      {kind: 'tool', id: 'arrow', label: 'فلش'},
+      {kind: 'tool', id: 'arrow_marker', label: 'فلش دو نقطه‌ای'},
+      {kind: 'tool', id: 'arrow_mark_up', label: 'فلش رو به بالا'},
+      {kind: 'tool', id: 'arrow_mark_down', label: 'فلش رو به پایین'},
+      {kind: 'tool', id: 'brush', label: 'قلم آزاد'},
+      {kind: 'tool', id: 'highlighter', label: 'هایلایتر'},
+      {kind: 'tool', id: 'polyline', label: 'خط چندبخشی'},
+      {kind: 'tool', id: 'path', label: 'مسیر آزاد'},
+      {kind: 'tool', id: 'arc', label: 'کمان'},
+      {kind: 'tool', id: 'curve', label: 'منحنی'},
+      {kind: 'tool', id: 'double_curve', label: 'منحنی دوگانه'},
     ],
   },
   {
     id: 'patterns',
     label: 'الگوها و امواج',
     items: [
-      {kind: 'tool', id: 'abcd_pattern', label: 'الگوی ABCD', icon: 'A-B-C-D'},
-      {kind: 'tool', id: 'xabcd_pattern', label: 'الگوی XABCD', icon: 'X-A-B-C-D'},
-      {kind: 'tool', id: 'cypher_pattern', label: 'الگوی سایفر', icon: 'X'},
-      {kind: 'tool', id: 'head_and_shoulders', label: 'سر و شانه', icon: 'M'},
-      {kind: 'tool', id: 'triangle_pattern', label: 'الگوی مثلث', icon: '△'},
-      {kind: 'tool', id: 'three_drives_pattern', label: 'سه حرکت', icon: 'Ⅲ'},
-      {kind: 'tool', id: 'elliott_impulse', label: 'موج محرک الیوت', icon: '12345'},
-      {kind: 'tool', id: 'elliott_correction', label: 'موج اصلاحی الیوت', icon: 'ABC'},
-      {kind: 'tool', id: 'elliott_triangle', label: 'مثلث الیوت', icon: 'ABCDE'},
-      {kind: 'tool', id: 'elliott_double_combo', label: 'ترکیب دوگانه الیوت', icon: 'WXY'},
-      {kind: 'tool', id: 'elliott_triple_combo', label: 'ترکیب سه‌گانه الیوت', icon: 'WXYXZ'},
-      {kind: 'tool', id: 'cyclic_lines', label: 'خطوط چرخه‌ای', icon: '↻'},
-      {kind: 'tool', id: 'time_cycles', label: 'چرخه‌های زمانی', icon: '◷'},
-      {kind: 'tool', id: 'sine_line', label: 'موج سینوسی', icon: '∿'},
+      {kind: 'tool', id: 'abcd_pattern', label: 'الگوی ABCD'},
+      {kind: 'tool', id: 'xabcd_pattern', label: 'الگوی XABCD'},
+      {kind: 'tool', id: 'cypher_pattern', label: 'الگوی سایفر'},
+      {kind: 'tool', id: 'head_and_shoulders', label: 'سر و شانه'},
+      {kind: 'tool', id: 'triangle_pattern', label: 'الگوی مثلث'},
+      {kind: 'tool', id: 'three_drives_pattern', label: 'سه حرکت'},
+      {kind: 'tool', id: 'elliott_impulse', label: 'موج محرک الیوت'},
+      {kind: 'tool', id: 'elliott_correction', label: 'موج اصلاحی الیوت'},
+      {kind: 'tool', id: 'elliott_triangle', label: 'مثلث الیوت'},
+      {kind: 'tool', id: 'elliott_double_combo', label: 'ترکیب دوگانه الیوت'},
+      {kind: 'tool', id: 'elliott_triple_combo', label: 'ترکیب سه‌گانه الیوت'},
+      {kind: 'tool', id: 'cyclic_lines', label: 'خطوط چرخه‌ای'},
+      {kind: 'tool', id: 'time_cycles', label: 'چرخه‌های زمانی'},
+      {kind: 'tool', id: 'sine_line', label: 'موج سینوسی'},
     ],
   },
   {
     id: 'advanced',
     label: 'پیش‌بینی و یادداشت',
     items: [
-      {kind: 'tool', id: 'position_forecast', label: 'پیش‌بینی موقعیت', icon: '↗'},
-      {kind: 'tool', id: 'bar_pattern', label: 'الگوی کندل‌ها', icon: '▥'},
-      {kind: 'tool', id: 'ghost_feed', label: 'حرکت فرضی قیمت', icon: '⋯'},
-      {kind: 'tool', id: 'sector', label: 'سکتور', icon: '◢'},
-      {kind: 'tool', id: 'note', label: 'یادداشت', icon: '▤'},
-      {kind: 'tool', id: 'price_note', label: 'یادداشت قیمت', icon: '$'},
-      {kind: 'tool', id: 'pin', label: 'پین', icon: '⌖'},
-      {kind: 'tool', id: 'callout', label: 'کادر توضیح', icon: '▱'},
-      {kind: 'tool', id: 'comment', label: 'نظر', icon: '☷'},
-      {kind: 'tool', id: 'price_label', label: 'برچسب قیمت', icon: '$'},
-      {kind: 'tool', id: 'signpost', label: 'تابلو', icon: '⚑'},
-      {kind: 'tool', id: 'flag_mark', label: 'علامت پرچم', icon: '⚑'},
+      {kind: 'tool', id: 'position_forecast', label: 'پیش‌بینی موقعیت'},
+      {kind: 'tool', id: 'bar_pattern', label: 'الگوی کندل‌ها'},
+      {kind: 'tool', id: 'ghost_feed', label: 'حرکت فرضی قیمت'},
+      {kind: 'tool', id: 'sector', label: 'سکتور'},
+      {kind: 'tool', id: 'note', label: 'یادداشت'},
+      {kind: 'tool', id: 'price_note', label: 'یادداشت قیمت'},
+      {kind: 'tool', id: 'pin', label: 'پین'},
+      {kind: 'tool', id: 'callout', label: 'کادر توضیح'},
+      {kind: 'tool', id: 'comment', label: 'نظر'},
+      {kind: 'tool', id: 'price_label', label: 'برچسب قیمت'},
+      {kind: 'tool', id: 'signpost', label: 'تابلو'},
+      {kind: 'tool', id: 'flag_mark', label: 'علامت پرچم'},
     ],
   },
   {
@@ -362,42 +374,36 @@ const categories: ToolbarCategory[] = [
         kind: 'action',
         id: 'undo',
         label: 'بازگشت (Undo)',
-        icon: '↶',
         action: 'undo',
       },
       {
         kind: 'action',
         id: 'redo',
         label: 'انجام مجدد (Redo)',
-        icon: '↷',
         action: 'redo',
       },
       {
         kind: 'action',
         id: 'keep-drawing',
         label: 'ادامه رسم (Keep Drawing)',
-        icon: '♧',
         action: 'toggle-keep-drawing',
       },
       {
         kind: 'action',
         id: 'magnet',
         label: 'حالت آهنربا',
-        icon: '⌁',
         action: 'cycle-magnet',
       },
       {
         kind: 'action',
         id: 'object-tree',
         label: 'مدیریت اشیاء',
-        icon: '☷',
         action: 'toggle-object-tree',
       },
       {
         kind: 'action',
         id: 'clear-all',
         label: 'پاک کردن تمام ترسیم‌ها',
-        icon: '⌫',
         action: 'clear-all',
       },
     ],
@@ -464,9 +470,9 @@ function openToolSettings(toolId: string): void {
 
 function handleDrawingSettingsRequest(event: Event): void {
   const detail = (event as CustomEvent<{
-  drawing?: Drawing
-  position?: { x: number; y: number }
-}>).detail
+    drawing?: Drawing
+    position?: { x: number; y: number }
+  }>).detail
   const drawing = detail?.drawing && toRaw(detail.drawing)
   if (!drawing?.id || !drawing.kind) return
 
@@ -524,6 +530,27 @@ function handleDrawingObjectFocus(event: Event): void {
   }
 }
 
+type ActionIconName =
+  | 'undo'
+  | 'redo'
+  | 'bookmark'
+  | 'magnet'
+  | 'layers'
+  | 'trash'
+  | 'settings'
+
+function actionIconName(id: string): ActionIconName {
+  const map: Record<string, ActionIconName> = {
+    'undo': 'undo',
+    'redo': 'redo',
+    'keep-drawing': 'bookmark',
+    'magnet': 'magnet',
+    'object-tree': 'layers',
+    'clear-all': 'trash',
+  }
+  return map[id] ?? 'settings'
+}
+
 function handleDrawingObjectPosition(event: Event): void {
   const detail = (event as CustomEvent<{
     drawingId?: string
@@ -551,7 +578,7 @@ function handleDrawingObjectBlur(): void {
   if (settingsDialog.value?.mode === 'drawing') settingsDialog.value = null
 }
 
-function handleDrawingObjectAction(action: 'delete' | 'hide' | 'toggle-lock' | 'settings'): void {
+function handleDrawingObjectAction(action: 'delete' | 'hide' | 'toggle-lock' | 'settings' | 'duplicate'): void {
   const focused = focusedDrawing.value
   if (!focused) return
 
@@ -1431,9 +1458,11 @@ onBeforeUnmount(() => {
 
 .item-icon {
   min-width: 30px;
-  text-align: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: #9faecc;
-  font-size: 13px;
+  flex-shrink: 0;
 }
 
 .item-label {
