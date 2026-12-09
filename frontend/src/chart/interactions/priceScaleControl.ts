@@ -135,7 +135,7 @@ export function attachPriceScaleControl(
   function onPointerDown(event: PointerEvent): void {
     if (
       event.pointerType !== 'mouse' ||
-      (event.button !== 0 && event.button !== 2) ||
+      event.button !== 0 ||
       !(event.target instanceof Node) ||
       !container.contains(event.target) ||
       isOverPriceAxis(event.clientX, event.clientY)
