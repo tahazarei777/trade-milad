@@ -34,7 +34,8 @@
                         :live-price="!replaying && isDisplayedMarket ? market.livePrice?.price ?? null : null"
                         :history-loading="market.historyLoading" :history-exhausted="market.historyExhausted"
                         :volume="volume" :chart-style="chartStyle" :free-pan="freePan" :appearance="appearance"
-                        @inspect="hoverTime = $event" @near-history-start="loadOlderCandles"/>
+                        @inspect="hoverTime = $event" @near-history-start="loadOlderCandles"
+                        @region-zoom="freePan = true"/>
       <LiquidationHeatmapOverlay ref="heatmapRef" v-if="heatmap && !replaying" :coin="base" :timeframe="interval" />
       <div v-if="displayCandles.length && !market.error && !market.loading" class="chart-navigation" aria-label="پیمایش نمودار">
         <button class="icon-btn" type="button" title="کوچک‌نمایی" aria-label="کوچک‌نمایی" @click="chartRef?.zoom(1.33)"><UiIcon name="minus" :size="17" /></button>
