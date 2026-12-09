@@ -144,7 +144,7 @@ export function attachPriceScaleControl(
     }
 
     // Left mouse remains available to the active drawing tool.
-    // Right mouse always pans the chart.
+    // Right mouse is reserved for rectangular region selection in the chart component.
     if (event.button === 0 && activeDrawingTool) return
 
     const target = event.target instanceof Element ? event.target : null
@@ -169,7 +169,6 @@ export function attachPriceScaleControl(
     setPanCursor(true)
 
     event.preventDefault()
-    if (event.button === 2) event.stopPropagation()
   }
 
   function onPointerMove(event: PointerEvent): void {
