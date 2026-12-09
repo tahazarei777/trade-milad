@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 # =============================================================================
 # TRADE MILAD - WINDOWS SINGLE FILE BUILDER
 #
-# Backend  : FastAPI + Django + SQLite
+# Backend  : FastAPI + Piccolo ORM + SQLite
 # Frontend : Vue 3 + Vite
 # Installer: uv
 # Packaging: PyInstaller
@@ -26,7 +26,7 @@ $FrontendDir = Join-Path $ProjectRoot 'frontend'
 $PyProjectFile = Join-Path $BackendDir 'pyproject.toml'
 $UvLockFile = Join-Path $BackendDir 'uv.lock'
 
-$SettingsFile = Join-Path $BackendDir 'app\config\django_settings.py'
+$SettingsFile = Join-Path $BackendDir 'app\infrastructure\persistence\database.py'
 $MainFile = Join-Path $BackendDir 'app\main.py'
 $LauncherFile = Join-Path $BackendDir 'launcher.py'
 
@@ -177,8 +177,8 @@ if ($PyProjectText -notmatch '\[project\]') {
     throw 'backend/pyproject.toml does not contain a valid [project] section.'
 }
 
-if ($PyProjectText -notmatch 'django') {
-    throw 'Django dependency is missing from backend/pyproject.toml.'
+if ($PyProjectText -notmatch 'piccolo') {
+    throw 'Piccolo ORM dependency is missing from backend/pyproject.toml.'
 }
 
 if ($PyProjectText -notmatch 'fastapi') {
@@ -189,22 +189,9 @@ if ($PyProjectText -notmatch 'uvicorn') {
     throw 'Uvicorn dependency is missing from backend/pyproject.toml.'
 }
 
-# Django settings.
-
-if ($SettingsText -notmatch '(?m)^\s*DATA_DIR\s*=') {
-    throw 'django_settings.py must define DATA_DIR.'
-}
-
-if ($SettingsText -notmatch 'django\.db\.backends\.sqlite3') {
-    throw 'Django must use SQLite.'
-}
-
-if ($SettingsText -notmatch 'trade\.sqlite3') {
-    throw 'Django database must be named trade.sqlite3.'
-}
-
-if ($SettingsText -notmatch 'sys\.executable') {
-    throw 'Django settings must support the frozen executable.'
+# SQLite and Piccolo configuration.
+if ($SettingsText -notmatch 'SQLiteEngine' -or $SettingsText -notmatch 'trade\.sqlite3') {
+    throw 'Piccolo must use trade.sqlite3.'
 }
 
 # FastAPI configuration.
@@ -223,14 +210,6 @@ if ($MainText -notmatch 'TRADE_DESKTOP_STATIC_BEGIN' -or
 
 if ($LauncherText -notmatch 'TRADE_FRONTEND_DIST') {
     throw 'Launcher must configure TRADE_FRONTEND_DIST.'
-}
-
-if ($LauncherText -notmatch 'call_command') {
-    throw 'Launcher must execute Django management commands.'
-}
-
-if ($LauncherText -notmatch 'migrate') {
-    throw 'Launcher must run Django migrations.'
 }
 
 if ($LauncherText -notmatch 'uvicorn\.run') {
@@ -300,10 +279,6 @@ Use the correct Python environment or recreate .venv.
 
 Write-Host "Python version: $DetectedPythonVersion" -ForegroundColor Green
 
-# IMPORTANT:
-# The project's pyproject.toml uses uv_build.
-# The src/trade_milad package is not present.
-# Therefore, install dependencies without installing the project itself.
 
 $PreviousProjectEnvironment = $env:UV_PROJECT_ENVIRONMENT
 
@@ -357,7 +332,7 @@ Invoke-CheckedCommand `
 Write-Host 'Python dependencies: OK' -ForegroundColor Green
 
 # =============================================================================
-# 4. Validate Django, SQLite and FastAPI
+# 4. Validate Piccolo, SQLite and FastAPI
 # =============================================================================
 
 Write-Step '[4/7] Running backend validation...'
@@ -367,57 +342,19 @@ New-Item -ItemType Directory -Force -Path $BuildDir | Out-Null
 $ValidationScriptPath = Join-Path $BuildDir 'validate_build.py'
 
 $ValidationScript = @'
+import asyncio
 import os
 import sys
 from pathlib import Path
-
-if len(sys.argv) < 2:
-    raise SystemExit("Backend directory argument is required.")
-
 backend_dir = Path(sys.argv[1]).resolve()
-
-if not backend_dir.is_dir():
-    raise SystemExit("Backend directory does not exist.")
-
+os.environ["TRADE_DATA_DIR"] = str(backend_dir.parent / ".trade-build" / "validation-data")
 sys.path.insert(0, str(backend_dir))
-
-os.environ.setdefault(
-    "DJANGO_SETTINGS_MODULE",
-    "app.config.django_settings",
-)
-
-import django
-
-django.setup()
-
-from django.conf import settings
-
-database = settings.DATABASES["default"]
-
-assert (
-    database["ENGINE"] == "django.db.backends.sqlite3"
-), database["ENGINE"]
-
-assert (
-    Path(database["NAME"]).name == "trade.sqlite3"
-), database["NAME"]
-
-print("Django configuration: OK")
-print("SQLite configuration: OK")
-
+from app.infrastructure.persistence.database import DB, initialize_database
 from app.main import app
-
-registered_paths = [
-    getattr(route, "path", None)
-    for route in app.routes
-]
-
-assert "/health" in registered_paths, (
-    "FastAPI health endpoint is missing."
-)
-
-print("FastAPI application import: OK")
-print("Health endpoint: OK")
+assert Path(DB.path).name == "trade.sqlite3"
+asyncio.run(initialize_database())
+assert "/health" in [getattr(route, "path", None) for route in app.routes]
+print("Piccolo ORM, SQLite and FastAPI: OK")
 '@
 
 $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
@@ -431,16 +368,6 @@ $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 Push-Location $BackendDir
 
 try {
-    Invoke-CheckedCommand `
-        -Command $PythonExe `
-        -Arguments @(
-            '-m',
-            'django',
-            'check',
-            '--settings=app.config.django_settings'
-        ) `
-        -FailureMessage 'Django system checks failed.'
-
     Invoke-CheckedCommand `
         -Command $PythonExe `
         -Arguments @(
@@ -540,7 +467,13 @@ $PyInstallerArguments = @(
     'app',
 
     '--collect-all',
-    'django',
+    'piccolo',
+
+    '--collect-all',
+    'aiosqlite',
+
+    '--collect-all',
+    'tzdata',
 
     '--collect-all',
     'fastapi',

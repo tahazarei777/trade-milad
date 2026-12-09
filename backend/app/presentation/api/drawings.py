@@ -8,13 +8,13 @@ from app.application.use_cases.drawings.save_drawing import SaveDrawing
 from app.application.use_cases.drawings.update_drawing import UpdateDrawing
 from app.domain.entities.drawing import Drawing, DrawingConflictError, DrawingLockedError, SYMBOL_SCOPE
 from app.domain.value_objects.timeframe import Timeframe
-from app.infrastructure.persistence.django_app.repositories.drawing_repository import DjangoDrawingRepository
+from app.infrastructure.persistence.drawing_repository import PiccoloDrawingRepository
 from app.presentation.schemas.drawing import (
     DrawingCreateRequest, DrawingListResponse, DrawingResponse, DrawingUpdateRequest,
 )
 
 router = APIRouter(prefix="/api/drawings", tags=["drawings"])
-repository = DjangoDrawingRepository()
+repository = PiccoloDrawingRepository()
 
 
 def normalize_market_context(exchange: str, symbol: str, timeframe: str) -> tuple[str, str, str]:

@@ -4,8 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.infrastructure.persistence.django_app.models.chart_setting import ChartSetting
-from app.infrastructure.persistence.django_app.models.drawing import Drawing
+from app.infrastructure.persistence.models import ChartSetting
+from app.infrastructure.persistence.models import Drawing
 
 
 @pytest.mark.parametrize(
@@ -52,7 +52,7 @@ def test_drawing_coordinates_round_trip_across_timeframes(tool_id, count):
             assert loaded.json()["drawings"][0]["geometry"] == moved
             assert not loaded.json()["drawings"][0]["is_visible"]
     finally:
-        Drawing.objects.filter(symbol=symbol).delete()
+        Drawing.delete().where(Drawing.symbol == symbol).run_sync()
 
 
 @pytest.mark.parametrize(("tool_id", "position", "invalid"), [
@@ -63,7 +63,7 @@ def test_drawing_coordinates_round_trip_across_timeframes(tool_id, count):
 def test_drawing_defaults_validate_on_both_routes(tool_id, position, invalid):
     key = f"drawing-tools:{tool_id}"
     settings = {"style": {"color": "#089981", "extensionField": True}, "name": "پیش‌فرض", "position": position}
-    original = ChartSetting.objects.filter(setting_key=key).values().first()
+    original = ChartSetting.objects().where(ChartSetting.setting_key == key).first().run_sync()
     try:
         with TestClient(app) as client:
             chart_url = f"/api/chart-settings/{key}"
@@ -76,8 +76,11 @@ def test_drawing_defaults_validate_on_both_routes(tool_id, position, invalid):
             assert client.put(legacy_url, json={"settings": settings}).status_code == 200
             assert client.get(chart_url).json()["settings"] == settings
     finally:
-        rows = ChartSetting.objects.filter(setting_key=key)
+        rows = ChartSetting.objects().where(ChartSetting.setting_key == key)
         if original is None:
-            rows.delete()
+            ChartSetting.delete().where(ChartSetting.setting_key == key).run_sync()
         else:
-            rows.update(settings=original["settings"], schema_version=original["schema_version"], updated_at=original["updated_at"])
+            ChartSetting.update({ChartSetting.settings: original.settings,
+                                 ChartSetting.schema_version: original.schema_version,
+                                 ChartSetting.updated_at: original.updated_at}).where(
+                ChartSetting.setting_key == key).run_sync()

@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.infrastructure.persistence.django_app.models.chart_setting import ChartSetting
+from app.infrastructure.persistence.models import ChartSetting
 
 
 def test_chart_settings_api_round_trip():
@@ -29,7 +29,7 @@ def test_chart_settings_api_round_trip():
             assert listed.status_code == 200
             assert any(row["setting_key"] == key for row in listed.json()["settings"])
     finally:
-        ChartSetting.objects.filter(setting_key=key).delete()
+        ChartSetting.delete().where(ChartSetting.setting_key == key).run_sync()
 
 
 def test_chart_settings_api_rejects_invalid_key():

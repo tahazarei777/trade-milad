@@ -9,16 +9,14 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from asgiref.sync import sync_to_async
-from django.db import IntegrityError, transaction
+from datetime import timezone
+import sqlite3
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from openpyxl import load_workbook
 from starlette.concurrency import run_in_threadpool
 
-from app.infrastructure.persistence.django_app.models.journal_trade import (
-    JournalImportBatch,
-    JournalTrade,
-)
+from app.infrastructure.persistence.database import DB, decode_json
+from app.infrastructure.persistence.models import JournalImportBatch, JournalTrade
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
 
@@ -271,47 +269,39 @@ def _parse_workbook(content: bytes) -> dict[str, Any]:
         formulas_book.close()
 
 
-@sync_to_async(thread_sensitive=True)
-def _persist_import(
-    *,
-    file_sha256: str,
-    file_name: str,
-    parsed: dict[str, Any],
-) -> dict[str, Any]:
-    existing = JournalImportBatch.objects.filter(file_sha256=file_sha256).first()
+async def _persist_import(*, file_sha256: str, file_name: str, parsed: dict[str, Any]) -> dict[str, Any]:
+    existing = await JournalImportBatch.objects().where(
+        JournalImportBatch.file_sha256 == file_sha256
+    ).first()
     if existing is not None:
-        return {"duplicate": True, "batch_id": existing.pk}
-
+        return {"duplicate": True, "batch_id": existing.id}
     rows = parsed["rows"]
     errors = parsed["row_errors"]
-
     try:
-        with transaction.atomic():
-            batch = JournalImportBatch.objects.create(
-                file_sha256=file_sha256,
-                file_name=file_name,
-                sheet_name=JOURNAL_SHEET_NAME,
-                total_rows=parsed["total_data_rows"],
-                imported_rows=len(rows),
-                rejected_rows=len(errors),
-                initial_capital_usd=parsed["initial_capital_usd"],
+        async with DB.transaction():
+            now = datetime.now(timezone.utc)
+            batch = JournalImportBatch(
+                file_sha256=file_sha256, file_name=file_name, sheet_name=JOURNAL_SHEET_NAME,
+                total_rows=parsed["total_data_rows"], imported_rows=len(rows),
+                rejected_rows=len(errors), initial_capital_usd=parsed["initial_capital_usd"],
                 screenshot_directory=parsed["screenshot_directory"],
                 screenshot_extension=parsed["screenshot_extension"],
-                summary_data=parsed["summary_data"],
-                guide_data=parsed["guide_data"],
+                summary_data=parsed["summary_data"], guide_data=parsed["guide_data"],
+                created_at=now,
             )
-
-            objects = [
-                JournalTrade(import_batch=batch, **row)
-                for row in rows
-            ]
-            JournalTrade.objects.bulk_create(objects, batch_size=500)
-
-        return {"duplicate": False, "batch_id": batch.pk}
-    except IntegrityError:
-        existing = JournalImportBatch.objects.filter(file_sha256=file_sha256).first()
+            await batch.save()
+            for start in range(0, len(rows), 200):
+                await JournalTrade.insert(*(
+                    JournalTrade(import_batch_id=batch.id, created_at=now, updated_at=now, **row)
+                    for row in rows[start:start + 200]
+                ))
+        return {"duplicate": False, "batch_id": batch.id}
+    except sqlite3.IntegrityError:
+        existing = await JournalImportBatch.objects().where(
+            JournalImportBatch.file_sha256 == file_sha256
+        ).first()
         if existing is not None:
-            return {"duplicate": True, "batch_id": existing.pk}
+            return {"duplicate": True, "batch_id": existing.id}
         raise
 
 
@@ -321,7 +311,7 @@ def _decimal_string(value: Decimal | None) -> str | None:
 
 def _serialize_trade(item: JournalTrade) -> dict[str, Any]:
     return {
-        "id": item.pk,
+        "id": item.id,
         "tradeNumber": item.trade_number,
         "entryAt": item.entry_at,
         "symbol": item.symbol,
@@ -352,21 +342,15 @@ def _serialize_trade(item: JournalTrade) -> dict[str, Any]:
         "exitImageFormula": item.exit_image_formula,
         "marketCondition": item.market_condition,
         "sourceRowNumber": item.source_row_number,
-        "rawData": item.raw_data,
+        "rawData": decode_json(item.raw_data),
     }
 
 
-@sync_to_async(thread_sensitive=True)
-def _list_trades_sync(limit: int, offset: int) -> dict[str, Any]:
-    queryset = JournalTrade.objects.all().order_by("id")
-    total = queryset.count()
-    items = queryset[offset:offset + limit]
-    return {
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-        "trades": [_serialize_trade(item) for item in items],
-    }
+async def _list_trades(limit: int, offset: int) -> dict[str, Any]:
+    total = await JournalTrade.count()
+    items = await JournalTrade.objects().order_by(JournalTrade.id).limit(limit).offset(offset)
+    return {"total": total, "limit": limit, "offset": offset,
+            "trades": [_serialize_trade(item) for item in items]}
 
 
 @router.post("/import")
@@ -440,4 +424,4 @@ async def list_journal_trades(
     limit: int = Query(default=500, ge=1, le=5000),
     offset: int = Query(default=0, ge=0),
 ):
-    return await _list_trades_sync(limit=limit, offset=offset)
+    return await _list_trades(limit=limit, offset=offset)

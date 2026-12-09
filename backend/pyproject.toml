@@ -5,7 +5,8 @@ version = "0.1.0"
 description = "Trade Milad Trading Platform"
 requires-python = ">=3.13"
 dependencies = [
-    "django>=5.2,<7.0",
+    "piccolo[sqlite]>=1.0,<2.0",
+    "tzdata>=2025.1",
     "fastapi>=0.115,<1.0",
     "httpx>=0.29.0",
     "openpyxl>=3.1,<4.0",
@@ -23,9 +24,5 @@ dev = [
     "pytest-asyncio>=0.25,<2",
 ]
 
-[project.scripts]
-trade-milad = "trade_milad:main"
-
-[build-system]
-requires = ["uv_build>=0.13.8,<0.14.0"]
-build-backend = "uv_build"
+[tool.uv]
+package = false

@@ -34,7 +34,7 @@ Trade Milad با رویکرد اجرای محلی طراحی شده و امکا�
 ### Backend
 - Python 3.13
 - FastAPI
-- Django
+- Piccolo ORM
 - SQLite
 - Uvicorn
 
@@ -158,3 +158,22 @@ Trade Milad با هدف توسعه‌پذیری طراحی شده است و می
 <p align="center">
   ساخته‌شده با ❤️ برای علاقه‌مندان به بازارهای مالی
 </p>
+
+## Backend: FastAPI + Piccolo ORM
+
+From `backend/`, install dependencies and start the API:
+
+```powershell
+uv sync --locked --extra dev
+uv run uvicorn app.main:app --reload
+```
+
+The SQLite file is `backend/trade.sqlite3` by default. Set `TRADE_DATA_DIR` to
+an absolute directory to use another existing database (the Windows launcher
+uses its persistent application data directory). Piccolo creates missing tables
+at application startup and preserves rows in existing SQLite files. Back up
+`trade.sqlite3` before upgrading an existing installation. Run backend tests
+with `uv run pytest tests` from `backend/`; tests use a separate SQLite file.
+
+The Windows executable is built using `Build-Trade-Fixed-v7.ps1` from the
+repository root. No Django setup or migration command is required.

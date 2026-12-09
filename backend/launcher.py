@@ -77,22 +77,11 @@ def main() -> None:
 
     os.environ["TRADE_DATA_DIR"] = str(data_dir)
     os.environ["TRADE_FRONTEND_DIST"] = str(frontend_dist)
-    os.environ.setdefault(
-        "DJANGO_SETTINGS_MODULE",
-        "app.config.django_settings",
-    )
 
     from app.main import app
-    from django.core.management import call_command
 
     print(f"Trade data directory: {data_dir}")
-    print("Checking/updating SQLite database...")
-
-    call_command(
-        "migrate",
-        interactive=False,
-        verbosity=1,
-    )
+    print("SQLite tables are initialized at application startup.")
 
     import uvicorn
 

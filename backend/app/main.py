@@ -1,14 +1,5 @@
 import os
 
-os.environ.setdefault(
-    "DJANGO_SETTINGS_MODULE",
-    "app.config.django_settings",
-)
-
-import django
-
-django.setup()
-
 import logging
 
 from contextlib import asynccontextmanager
@@ -16,6 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.infrastructure.persistence.database import initialize_database
 from app.infrastructure.exchanges.lbank.rest_adapter import LBankRestAdapter
 from app.infrastructure.exchanges.lbank.websocket_adapter import (
     LBankWebSocketAdapter,
@@ -51,6 +43,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await initialize_database()
     adapter = LBankWebSocketAdapter()
 
     manager = MarketStreamManager(
