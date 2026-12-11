@@ -1,0 +1,71 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+    id 'com.chaquo.python' version '17.2.0'
+}
+
+def repository = rootProject.projectDir.parentFile
+def packaging = new File(repository, '.trade-android-build')
+def wheels = new File(packaging, 'wheels')
+def pythonSources = layout.buildDirectory.dir('generated/tradePython')
+def frontend = new File(repository, 'frontend/dist')
+
+android {
+    namespace 'ir.trademilad.app'
+    compileSdk 35
+    ndkVersion '27.2.12479018'
+
+    defaultConfig {
+        applicationId 'ir.trademilad.app'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '0.3.0'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    buildTypes {
+        release {
+            // Sign the sideload build with the build machine's Android debug key.
+            signingConfig signingConfigs.debug
+        }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = '3.13'
+        def python = System.getenv('TRADE_ANDROID_BUILD_PYTHON')
+        if (python) {
+            buildPython(python)
+        }
+        pip {
+            options('--no-index', '--find-links', wheels.absolutePath)
+            install('-r', new File(packaging, 'requirements.txt').absolutePath)
+        }
+        extractPackages('trade_web')
+    }
+    sourceSets.getByName('main') {
+        srcDir(pythonSources.get().asFile)
+    }
+}
+
+def preparePython = tasks.register('prepareTradePython', Sync) {
+    into(pythonSources)
+    from(new File(repository, 'backend')) { include 'app/**/*.py' }
+    from(frontend) { into 'trade_web' }
+    doFirst {
+        if (!new File(frontend, 'index.html').isFile()) {
+            throw new GradleException('Build the Vue frontend using Build-Trade-Android.ps1.')
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name ==~ /merge.*PythonSources/) {
+        dependsOn(preparePython)
+    }
+    if (name ==~ /install.*PythonRequirements/) {
+        inputs.dir(wheels).withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+}
+

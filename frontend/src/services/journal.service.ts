@@ -3,6 +3,7 @@ import axios from 'axios'
 
 export interface JournalTradeDto {
   id: number
+  updatedAt: string
   tradeNumber: number | null
   entryAt: string
   symbol: string
@@ -29,6 +30,28 @@ export interface JournalTradeDto {
   exitImage: string
   marketCondition: string
 }
+
+export interface JournalEntry {
+  entryAt: string
+  symbol: string
+  position: string
+  timeframe: string
+  setup: string
+  entryPrice: number
+  quantity: number
+  leverage: number
+  stopLoss: number
+  takeProfit: number
+  exitAt: string
+  exitPrice: number
+  fees: number
+  mistake: string
+  marketCondition: string
+  entryImage?: string
+  exitImage?: string
+}
+
+type TradeRevision = Pick<JournalTradeDto, 'id' | 'updatedAt'>
 
 export interface JournalImportResult {
   success: boolean
@@ -83,4 +106,15 @@ export async function getJournalTrades(
   )
 
   return response.data
+}
+
+export async function saveJournalTrade(entry: JournalEntry, previous?: TradeRevision): Promise<JournalTradeDto> {
+  const response = previous
+    ? await journalApi.patch<JournalTradeDto>('/trades/' + previous.id, { ...entry, updatedAt: previous.updatedAt })
+    : await journalApi.post<JournalTradeDto>('/trades', entry)
+  return response.data
+}
+
+export async function deleteJournalTrades(trades: TradeRevision[]): Promise<void> {
+  await journalApi.delete('/trades', { data: trades.map(({ id, updatedAt }) => ({ id, updatedAt })) })
 }

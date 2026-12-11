@@ -1,0 +1,27 @@
+pluginManagement {
+    repositories {
+        def googleMirror = System.getenv('TRADE_ANDROID_GOOGLE_MAVEN')
+        if (googleMirror) {
+            maven { url = uri(googleMirror) }
+        } else {
+            google()
+        }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositories {
+        def googleMirror = System.getenv('TRADE_ANDROID_GOOGLE_MAVEN')
+        if (googleMirror) {
+            maven { url = uri(googleMirror) }
+        } else {
+            google()
+        }
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'TradeMilad'
+include ':app'

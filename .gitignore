@@ -9,6 +9,10 @@ venv/
 env/
 ENV/
 .trade-build
+.trade-android-build/
+android/.gradle/
+android/local.properties
+release/Trade.apk
 
 # Python cache
 __pycache__/

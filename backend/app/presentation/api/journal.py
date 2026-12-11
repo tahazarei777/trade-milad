@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import re
 import zipfile
@@ -7,21 +9,25 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from datetime import timezone
 import sqlite3
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
 from openpyxl import load_workbook
+from piccolo.engine.sqlite import TransactionType
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.infrastructure.persistence.database import DB, decode_json
+from app.infrastructure.persistence.database import DB, decode_datetime, decode_json
 from app.infrastructure.persistence.models import JournalImportBatch, JournalTrade
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_DATA_ROWS = 5_000
+MAX_IMAGE_BYTES = 2 * 1024 * 1024
+MAX_IMAGE_URL_LENGTH = 4 * ((MAX_IMAGE_BYTES + 2) // 3) + 40
 JOURNAL_SHEET_NAME = "ژورنال"
 SUMMARY_SHEET_NAME = "خلاصه"
 GUIDE_SHEET_NAME = "راهنما"
@@ -309,6 +315,12 @@ def _decimal_string(value: Decimal | None) -> str | None:
     return str(value) if value is not None else None
 
 
+def _image_reference(item: JournalTrade, slot: str, value: str) -> str:
+    if value.startswith("data:image/"):
+        return f"/api/journal/trades/{item.id}/images/{slot}?version={decode_datetime(item.updated_at).timestamp()}"
+    return value
+
+
 def _serialize_trade(item: JournalTrade) -> dict[str, Any]:
     return {
         "id": item.id,
@@ -336,13 +348,14 @@ def _serialize_trade(item: JournalTrade) -> dict[str, Any]:
         "mistake": item.mistake_note,
         "cumulative": _decimal_string(item.cumulative_pnl_usd),
         "drawdown": _decimal_string(item.drawdown_usd),
-        "entryImage": item.entry_image_label,
-        "exitImage": item.exit_image_label,
+        "entryImage": _image_reference(item, "entry", item.entry_image_label),
+        "exitImage": _image_reference(item, "exit", item.exit_image_label),
         "entryImageFormula": item.entry_image_formula,
         "exitImageFormula": item.exit_image_formula,
         "marketCondition": item.market_condition,
         "sourceRowNumber": item.source_row_number,
         "rawData": decode_json(item.raw_data),
+        "updatedAt": decode_datetime(item.updated_at).isoformat(),
     }
 
 
@@ -425,3 +438,129 @@ async def list_journal_trades(
     offset: int = Query(default=0, ge=0),
 ):
     return await _list_trades(limit=limit, offset=offset)
+
+
+Amount = Annotated[Decimal, Field(max_digits=36, decimal_places=18)]
+PositiveAmount = Annotated[Amount, Field(ge=0)]
+
+
+class JournalEntry(BaseModel):
+    entryAt: str = Field(min_length=1, max_length=100)
+    symbol: str = Field(min_length=1, max_length=64)
+    position: str = Field(min_length=1, max_length=24)
+    timeframe: str = Field(default="", max_length=32)
+    setup: str = Field(default="", max_length=4096)
+    entryPrice: PositiveAmount
+    quantity: PositiveAmount
+    leverage: PositiveAmount = Decimal(1)
+    stopLoss: Amount = Decimal(0)
+    takeProfit: Amount = Decimal(0)
+    exitAt: str = Field(default="", max_length=100)
+    exitPrice: PositiveAmount = Decimal(0)
+    fees: PositiveAmount = Decimal(0)
+    mistake: str = Field(default="", max_length=4096)
+    marketCondition: str = Field(default="", max_length=32)
+    entryImage: str | None = Field(default=None, max_length=MAX_IMAGE_URL_LENGTH)
+    exitImage: str | None = Field(default=None, max_length=MAX_IMAGE_URL_LENGTH)
+
+
+class JournalEdit(JournalEntry):
+    updatedAt: datetime
+
+
+class JournalRevision(BaseModel):
+    id: int = Field(gt=0)
+    updatedAt: datetime
+
+
+def _decode_image(value: str) -> tuple[str, bytes]:
+    header, _, encoded = value.partition(",")
+    if header not in {f"data:image/{kind};base64" for kind in ("png", "jpeg", "gif", "webp", "avif")}:
+        raise HTTPException(422, "نوع تصویر پشتیبانی نمی‌شود.")
+    try:
+        content = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(422, "تصویر نامعتبر است.") from exc
+    if not content or len(content) > MAX_IMAGE_BYTES:
+        raise HTTPException(422, "حجم تصویر باید بین صفر و ۲ مگابایت باشد.")
+    return header[5:-7], content
+
+
+def _manual_values(entry: JournalEntry) -> dict[str, Any]:
+    direction = -1 if entry.position.casefold() in {"شورت", "short"} else 1
+    pnl = (entry.exitPrice - entry.entryPrice) * entry.quantity * direction - entry.fees if entry.exitPrice else Decimal(0)
+    capital = entry.entryPrice * entry.quantity / max(entry.leverage, 1)
+    risk = abs(entry.entryPrice - entry.stopLoss) * entry.quantity
+    reward = abs(entry.takeProfit - entry.entryPrice) * entry.quantity
+    values = {
+        "entry_at": entry.entryAt, "symbol": entry.symbol.strip(), "position_type": entry.position,
+        "timeframe": entry.timeframe, "entry_setup": entry.setup, "entry_price": entry.entryPrice,
+        "quantity_coin": entry.quantity, "leverage": entry.leverage, "stop_loss": entry.stopLoss,
+        "take_profit": entry.takeProfit, "exit_at": entry.exitAt, "exit_price": entry.exitPrice,
+        "total_fee_usd": entry.fees, "mistake_note": entry.mistake, "market_condition": entry.marketCondition,
+        "pnl_usd": pnl, "capital_usd": capital, "pnl_percent": pnl / capital * 100 if capital else 0,
+        "risk_reward": reward / risk if risk else 0, "result_r": pnl / risk if risk and entry.exitPrice else 0,
+        "updated_at": datetime.now(timezone.utc),
+    }
+    if not values["symbol"]:
+        raise HTTPException(422, "نماد معامله الزامی است.")
+    for name, value in (("entry_image_label", entry.entryImage), ("exit_image_label", entry.exitImage)):
+        if value is not None:
+            if value:
+                _decode_image(value)
+            values[name] = value
+    return values
+
+
+def _check_revision(trade: JournalTrade, updated_at: datetime) -> None:
+    if decode_datetime(trade.updated_at) != decode_datetime(updated_at):
+        raise HTTPException(409, "این معامله تغییر کرده است. ابتدا ژورنال را دوباره بارگذاری کنید.")
+
+
+@router.post("/trades", status_code=201)
+async def create_journal_trade(entry: JournalEntry):
+    values = _manual_values(entry)
+    trade = JournalTrade(created_at=values["updated_at"], **values)
+    await trade.save()
+    return _serialize_trade(trade)
+
+
+@router.patch("/trades/{trade_id}")
+async def update_journal_trade(trade_id: int, entry: JournalEdit):
+    values = _manual_values(entry)
+    async with DB.transaction(transaction_type=TransactionType.immediate):
+        trade = await JournalTrade.objects().where(JournalTrade.id == trade_id).first()
+        if trade is None:
+            raise HTTPException(404, "معامله پیدا نشد.")
+        _check_revision(trade, entry.updatedAt)
+        for name, value in values.items():
+            setattr(trade, name, value)
+        await trade.save(columns=list(values))
+    return _serialize_trade(trade)
+
+
+@router.delete("/trades")
+async def delete_journal_trades(trades: Annotated[list[JournalRevision], Field(min_length=1)]):
+    revisions = {trade.id: trade.updatedAt for trade in trades}
+    ids = list(revisions)
+    async with DB.transaction(transaction_type=TransactionType.immediate):
+        for start in range(0, len(ids), 200):
+            chunk = ids[start:start + 200]
+            condition = JournalTrade.id.is_in(chunk)
+            existing = await JournalTrade.objects().where(condition)
+            if len(existing) != len(chunk):
+                raise HTTPException(409, "یک یا چند معامله حذف شده‌اند. ژورنال را دوباره بارگذاری کنید.")
+            for trade in existing:
+                _check_revision(trade, revisions[trade.id])
+            await JournalTrade.delete().where(condition)
+    return {"deleted": len(ids)}
+
+
+@router.get("/trades/{trade_id}/images/{slot}")
+async def get_journal_image(trade_id: int, slot: Literal["entry", "exit"]):
+    trade = await JournalTrade.objects().where(JournalTrade.id == trade_id).first()
+    value = getattr(trade, f"{slot}_image_label", "")
+    if not value.startswith("data:image/"):
+        raise HTTPException(404, "تصویر پیدا نشد.")
+    media_type, content = _decode_image(value)
+    return Response(content, media_type=media_type, headers={"X-Content-Type-Options": "nosniff"})

@@ -37,6 +37,7 @@ from app.presentation.websockets.order_book import (
 from app.presentation.api.journal import (
     router as journal_router,
 )
+from app.presentation.api.github_sync import router as github_sync_router
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,7 @@ app.include_router(drawing_tool_settings_router)
 app.include_router(chart_settings_router)
 app.include_router(liquidations_router)
 app.include_router(journal_router)
+app.include_router(github_sync_router)
 from app.plugins.loader import register_plugins
 
 register_plugins(app)

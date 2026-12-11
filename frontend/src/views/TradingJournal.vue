@@ -9,6 +9,7 @@
         </div>
       </div>
       <div class="header-actions">
+        <button class="journal-button secondary" type="button" :disabled="syncing || saving" @click="syncNow">همگام‌سازی</button>
         <label class="journal-button secondary">
           انتخاب فایل Excel
           <input type="file" accept=".xlsx,.xls" hidden @change="selectExcel">
@@ -275,7 +276,7 @@
           </div>
           <footer class="form-actions">
             <button type="button" class="journal-button secondary" @click="formOpen = false">انصراف</button>
-            <button type="submit" class="journal-button primary">ذخیره معامله</button>
+            <button type="submit" class="journal-button primary" :disabled="saving || pendingImages > 0">ذخیره معامله</button>
           </footer>
         </form>
       </section>
@@ -294,13 +295,16 @@ import { FilterMatchMode } from '@primevue/core/api'
 import { ChevronDown, ChevronLeft, Download, Eye, Pencil, Search, Trash2 } from '@lucide/vue'
 import axios from 'axios'
 import { useToast } from '../composables/useToast.ts'
-import { getJournalTrades } from '../services/journal.service'
+import { downloadFile } from '../services/download-file'
+import { deleteJournalTrades, getJournalTrades, saveJournalTrade, type JournalTradeDto } from '../services/journal.service'
+import { pullGitHub, pushGitHub, pushGitHubOnExit } from '../services/github-sync.service'
 
 const { show } = useToast()
 defineEmits<{ close: [] }>()
 
 interface Trade {
   id: number
+  updatedAt: string
   entryAt: string
   symbol: string
   position: 'لانگ' | 'شورت' | 'اسپات'
@@ -327,7 +331,7 @@ interface Trade {
   marketCondition: string
 }
 
-type TradeForm = Omit<Trade, 'id' | 'rr' | 'pnl' | 'capital' | 'pnlPercent' | 'resultR' | 'cumulative' | 'drawdown'>
+type TradeForm = Omit<Trade, 'id' | 'updatedAt' | 'rr' | 'pnl' | 'capital' | 'pnlPercent' | 'resultR' | 'cumulative' | 'drawdown'>
 
 const trades = ref<Trade[]>([])
 const loading = ref(true)
@@ -335,6 +339,12 @@ const loadError = ref(false)
 const formOpen = ref(false)
 const editingId = ref<number | null>(null)
 const excelLoading = ref(false)
+const saving = ref(false)
+const syncing = ref(false)
+const pendingImages = ref(0)
+let originalTrade: Trade | undefined
+let journalChanged = false
+let formVersion = 0
 const journalNumber = new Intl.NumberFormat('fa-IR')
 const selectedTrades = ref<Trade[]>([])
 const expandedRows = ref<Record<string, boolean>>({})
@@ -473,15 +483,15 @@ function formatTradeDate(value: string): string {
   }).format(date)
 }
 
-function mapBackendTrade(item: any): Trade {
+function mapBackendTrade(item: JournalTradeDto): Trade {
   const n = (v: unknown): number => {
     if (v === null || v === undefined || v === '') return 0
     const parsed = Number(v)
     return Number.isFinite(parsed) ? parsed : 0
   }
   return {
-    id: n(item.id), entryAt: item.entryAt ?? '', symbol: item.symbol ?? '',
-    position: item.position ?? 'لانگ', timeframe: item.timeframe ?? '',
+    id: n(item.id), updatedAt: item.updatedAt, entryAt: item.entryAt ?? '', symbol: item.symbol ?? '',
+    position: item.position as Trade['position'], timeframe: item.timeframe ?? '',
     setup: item.setup ?? '', entryPrice: n(item.entryPrice), quantity: n(item.quantity),
     leverage: n(item.leverage), stopLoss: n(item.stopLoss), takeProfit: n(item.takeProfit),
     rr: n(item.rr), exitAt: item.exitAt ?? '', exitPrice: n(item.exitPrice),
@@ -490,22 +500,6 @@ function mapBackendTrade(item: any): Trade {
     mistake: item.mistake ?? '', cumulative: n(item.cumulative), drawdown: n(item.drawdown),
     entryImage: item.entryImage ?? '', exitImage: item.exitImage ?? '',
     marketCondition: item.marketCondition ?? '',
-  }
-}
-
-function calculate(trade: TradeForm, id: number, previousCumulative = 0): Trade {
-  const direction = trade.position === 'شورت' ? -1 : 1
-  const pnl = trade.exitPrice ? (trade.exitPrice - trade.entryPrice) * trade.quantity * direction - trade.fees : 0
-  const capital = (trade.entryPrice * trade.quantity) / Math.max(trade.leverage || 1, 1)
-  const risk = Math.abs(trade.entryPrice - trade.stopLoss) * trade.quantity
-  const reward = Math.abs(trade.takeProfit - trade.entryPrice) * trade.quantity
-  const cumulative = previousCumulative + pnl
-  return {
-    ...trade, id,
-    rr: risk > 0 ? reward / risk : 0, pnl, capital,
-    pnlPercent: capital > 0 ? (pnl / capital) * 100 : 0,
-    resultR: risk > 0 && trade.exitPrice ? pnl / risk : 0,
-    cumulative, drawdown: 0,
   }
 }
 
@@ -519,12 +513,16 @@ function recalculateSequence() {
 }
 
 function openCreate() {
+  formVersion += 1
+  originalTrade = undefined
   editingId.value = null
   Object.assign(form, emptyForm())
   formOpen.value = true
 }
 
 function editTrade(trade: Trade) {
+  formVersion += 1
+  originalTrade = trade
   editingId.value = trade.id
   Object.assign(form, {
     entryAt: trade.entryAt, symbol: trade.symbol, position: trade.position,
@@ -537,53 +535,86 @@ function editTrade(trade: Trade) {
   formOpen.value = true
 }
 
-function saveTrade() {
-  const data = { ...form }
-  if (editingId.value !== null) {
-    const index = trades.value.findIndex(t => t.id === editingId.value)
-    if (index >= 0) {
-      trades.value[index] = calculate(data, editingId.value)
-      show('معامله با موفقیت ویرایش شد.', 'success')
-    }
-  } else {
-    const id = trades.value.reduce((m, t) => Math.max(m, t.id), 0) + 1
-    trades.value.push(calculate(data, id))
-    show('معامله با موفقیت ثبت شد.', 'success')
+async function saveTrade() {
+  if (saving.value || syncing.value || pendingImages.value) return
+  saving.value = true
+  const previous = originalTrade
+  const data = {
+    ...form,
+    entryPrice: Number(form.entryPrice), quantity: Number(form.quantity), leverage: Number(form.leverage),
+    stopLoss: Number(form.stopLoss), takeProfit: Number(form.takeProfit),
+    exitPrice: Number(form.exitPrice), fees: Number(form.fees),
+    entryImage: form.entryImage === previous?.entryImage ? undefined : form.entryImage,
+    exitImage: form.exitImage === previous?.exitImage ? undefined : form.exitImage,
   }
-  recalculateSequence()
-  formOpen.value = false
+  try {
+    const saved = mapBackendTrade(await saveJournalTrade(data, previous))
+    journalChanged = true
+    tradeRequest?.abort()
+    trades.value = trades.value.filter(trade => trade.id !== saved.id).concat(saved)
+    selectedTrades.value = selectedTrades.value.map(trade => trade.id === saved.id ? saved : trade)
+    recalculateSequence()
+    formOpen.value = false
+    show(previous ? 'معامله با موفقیت ویرایش شد.' : 'معامله با موفقیت ثبت شد.', 'success')
+  } catch (error) {
+    show(getApiErrorMessage(error, 'ذخیره معامله ناموفق بود.'), 'error')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function removeTrades(rows: Trade[]) {
+  if (saving.value || syncing.value) return
+  saving.value = true
+  try {
+    await deleteJournalTrades(rows)
+    journalChanged = true
+    tradeRequest?.abort()
+    const ids = new Set(rows.map(trade => trade.id))
+    trades.value = trades.value.filter(trade => !ids.has(trade.id))
+    selectedTrades.value = selectedTrades.value.filter(trade => !ids.has(trade.id))
+    for (const id of ids) delete expandedRows.value[String(id)]
+    recalculateSequence()
+    show('معاملات حذف شدند.', 'success')
+  } catch (error) {
+    show(getApiErrorMessage(error, 'حذف معامله ناموفق بود.'), 'error')
+  } finally {
+    saving.value = false
+  }
 }
 
 function deleteTrade(id: number) {
-  if (!window.confirm('این معامله حذف شود؟')) return
-  trades.value = trades.value.filter(t => t.id !== id)
-  selectedTrades.value = selectedTrades.value.filter(t => t.id !== id)
-  delete expandedRows.value[String(id)]
-  recalculateSequence()
-  show('معامله با موفقیت حذف شد.', 'success')
+  const trade = trades.value.find(item => item.id === id)
+  if (trade && window.confirm('این معامله حذف شود؟')) void removeTrades([trade])
 }
 
 function deleteSelectedTrades() {
   if (!selectedTrades.value.length) return
-  const ids = new Set(selectedTrades.value.map(t => t.id))
-  if (!window.confirm(`آیا ${ids.size} معامله انتخاب‌شده حذف شوند؟`)) return
-  trades.value = trades.value.filter(t => !ids.has(t.id))
-  selectedTrades.value = []
-  expandedRows.value = {}
-  recalculateSequence()
-  show('معاملات انتخاب‌شده حذف شدند.', 'success')
+  if (window.confirm('معاملات انتخاب‌شده حذف شوند؟')) void removeTrades([...selectedTrades.value])
 }
 
 function setImage(event: Event, field: ImageField) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
-  const prev = form[field]
-  if (prev.startsWith('blob:')) URL.revokeObjectURL(prev)
-  form[field] = URL.createObjectURL(file)
+  if (file.size > 2 * 1024 * 1024 || !/^image\/(png|jpeg|gif|webp|avif)$/.test(file.type)) {
+    show('یک تصویر معتبر با حجم حداکثر ۲ مگابایت انتخاب کنید.', 'error')
+    return
+  }
+  const version = formVersion
+  const reader = new FileReader()
+  pendingImages.value += 1
+  reader.onload = () => {
+    if (version === formVersion && formOpen.value && input.files?.[0] === file && typeof reader.result === 'string') {
+      form[field] = reader.result
+    }
+  }
+  reader.onerror = () => show('خواندن تصویر ناموفق بود.', 'error')
+  reader.onloadend = () => { pendingImages.value -= 1 }
+  reader.readAsDataURL(file)
 }
 
-function getApiErrorMessage(error: unknown): string {
+function getApiErrorMessage(error: unknown, fallback = 'خطایی هنگام وارد کردن فایل رخ داد.'): string {
   if (axios.isAxiosError(error)) {
     const d = error.response?.data
     if (typeof d === 'string') return d
@@ -591,7 +622,7 @@ function getApiErrorMessage(error: unknown): string {
     if (typeof d?.message === 'string') return d.message
     if (Array.isArray(d?.detail)) return d.detail.map((i: { msg?: string }) => i.msg).filter(Boolean).join('، ')
   }
-  return 'خطایی هنگام وارد کردن فایل رخ داد.'
+  return fallback
 }
 
 async function selectExcel(event: Event) {
@@ -611,6 +642,7 @@ async function selectExcel(event: Event) {
     const r = await axios.post('/api/journal/import', fd)
     const msg = r.data?.message || r.data?.detail || ''
     if (String(msg).includes('قبلاً')) { show(String(msg), 'error'); return }
+    journalChanged = true
     show(String(msg || 'فایل با موفقیت وارد شد.'), 'success')
     await fetchTrades()
   } catch (e) {
@@ -650,15 +682,9 @@ function exportCsv() {
     ...orderedTrades.value.map(t => csvColumns.map(c => csvCell(t[c.key])).join(',')),
   ]
   const blob = new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = 'journal.csv'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  URL.revokeObjectURL(url)
-  show('فایل CSV ذخیره شد.', 'success')
+  if (downloadFile(blob, 'journal.csv')) {
+    show('فایل CSV ذخیره شد.', 'success')
+  }
 }
 
 async function fetchTrades() {
@@ -693,12 +719,26 @@ async function fetchTrades() {
   }
 }
 
+async function syncNow() {
+  if (syncing.value || saving.value || excelLoading.value) return
+  syncing.value = true
+  try {
+    const pulled = await pullGitHub()
+    if (pulled.changed) await fetchTrades()
+    const pushed = await pushGitHub()
+    journalChanged = false
+    show(pushed.message, 'success')
+  } catch (error) {
+    show(error instanceof Error ? error.message : 'همگام‌سازی ناموفق بود.', 'error')
+  } finally {
+    syncing.value = false
+  }
+}
+
 onMounted(fetchTrades)
 onBeforeUnmount(() => {
   tradeRequest?.abort()
-  for (const v of [form.entryImage, form.exitImage]) {
-    if (v.startsWith('blob:')) URL.revokeObjectURL(v)
-  }
+  if (journalChanged) pushGitHubOnExit()
 })
 </script>
 

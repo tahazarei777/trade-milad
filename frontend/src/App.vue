@@ -44,6 +44,7 @@
         v-if="journalOpen"
         @close="closeJournal"
     />
+    <RouterView v-if="$route.name === 'github-sync'" />
     <ToastContainer />
   </main>
 </template>

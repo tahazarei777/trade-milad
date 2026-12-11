@@ -67,6 +67,7 @@
       <UiIcon name="book" :size="18"/>
       <span>ژورنال</span>
     </button>
+    <RouterLink class="journal-trigger" to="/github-sync" title="همگام‌سازی GitHub" aria-label="همگام‌سازی GitHub"><UiIcon name="settings" :size="18"/><span>GitHub</span></RouterLink>
     <i class="rule history-control"></i>
     <div class="history-control history-actions">
       <button type="button" class="icon-btn" title="واگرد ترسیم (Ctrl+Z)" aria-label="واگرد ترسیم" :disabled="!canUndo"

@@ -44,6 +44,7 @@ import type {Candle} from '../types'
 import type {ChartAppearanceSettings, ChartStyle} from '../types/chart-settings'
 
 import {attachPriceScaleControl,} from '../chart/interactions/priceScaleControl.ts'
+import {downloadFile} from '../services/download-file'
 
 interface Props {
   volume: boolean
@@ -656,12 +657,7 @@ function downloadSnapshot(name: string, heatmap?: HTMLCanvasElement | null) {
   }
   canvas.toBlob(blob => {
     if (!blob) return
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.download = name + '.png'
-    link.href = url
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    downloadFile(blob, name + '.png')
   }, 'image/png')
 }
 

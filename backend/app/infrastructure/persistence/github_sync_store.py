@@ -1,0 +1,195 @@
+"""SQLite snapshots and device-local sync state."""
+
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import sqlite3
+from tempfile import NamedTemporaryFile
+from uuid import uuid4
+
+
+MAX_SNAPSHOT_BYTES = 100 * 1024 * 1024
+BACKUP_NAME = re.compile(r"trade-\d{8}T\d{12}Z\.sqlite3")
+
+
+class SyncError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class DatabaseVersion:
+    digest: str
+    has_data: bool
+
+
+def _identifier(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _tables(db: sqlite3.Connection, schema: str = "main") -> dict:
+    tables = {}
+    for name, sql in db.execute(f"SELECT name, sql FROM {schema}.sqlite_master WHERE type = 'table' ORDER BY name"):
+        if name.lower() == "settings" or name.startswith("sqlite_"):
+            continue
+        if not sql or sql.lstrip().upper().startswith("CREATE VIRTUAL TABLE"):
+            raise SyncError("The snapshot has an unsupported SQLite table.", 422)
+        quoted = _identifier(name)
+        tables[name] = tuple(row[1:] for row in db.execute(f"PRAGMA {schema}.table_info({quoted})"))
+    return tables
+
+
+def _version(db: sqlite3.Connection, tables: dict) -> DatabaseVersion:
+    digest = sha256(repr(tables).encode())
+    has_data = False
+    for name, columns in tables.items():
+        primary_key = sorted((column for column in columns if column[4]), key=lambda column: column[4])
+        order = ", ".join(_identifier(column[0]) + " COLLATE BINARY" for column in primary_key or columns)
+        for row in db.execute(f"SELECT * FROM {_identifier(name)} ORDER BY {order}"):
+            digest.update(repr((name, row)).encode() + b"\n")
+            has_data = True
+    return DatabaseVersion(digest.hexdigest(), has_data)
+
+
+class SyncStore:
+    def __init__(self, path: Path):
+        self.path = path
+        self.backup_dir = path.parent / "backups"
+
+    def connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=5, uri=True)
+        db.execute("PRAGMA trusted_schema = OFF")
+        return db
+
+    def initialize(self) -> None:
+        with closing(self.connect()) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execute("INSERT OR IGNORE INTO settings VALUES ('device_id', ?)", (json.dumps(uuid4().hex),))
+
+    def settings(self) -> dict:
+        with closing(self.connect()) as db:
+            return {key: json.loads(value) for key, value in db.execute("SELECT key, value FROM settings")}
+
+    @staticmethod
+    def _save(db: sqlite3.Connection, settings: dict) -> None:
+        db.executemany(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+            [(key, json.dumps(value)) for key, value in settings.items()],
+        )
+
+    def save(self, settings: dict) -> None:
+        with closing(self.connect()) as db, db:
+            self._save(db, settings)
+
+    def version(self) -> DatabaseVersion:
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN")
+            return _version(db, _tables(db))
+
+    @contextmanager
+    def _temporary_path(self):
+        with NamedTemporaryFile(dir=self.path.parent, prefix=".sync-", suffix=".sqlite3", delete=False) as file:
+            path = Path(file.name)
+        try:
+            yield path
+        finally:
+            path.unlink(missing_ok=True)
+
+    def snapshot(self, token: str) -> tuple[bytes, DatabaseVersion]:
+        # The only copy containing credentials stays in memory. VACUUM removes
+        # freed settings pages before the redacted database reaches disk.
+        with closing(self.connect()) as live, closing(sqlite3.connect(":memory:")) as copy:
+            live.backup(copy)
+            copy.execute("DROP TABLE IF EXISTS settings")
+            copy.commit()
+            copy.execute("VACUUM")
+            version = _version(copy, _tables(copy))
+            with self._temporary_path() as path:
+                with closing(sqlite3.connect(path)) as output:
+                    copy.backup(output)
+                if path.stat().st_size > MAX_SNAPSHOT_BYTES:
+                    raise SyncError("The database exceeds GitHub's 100 MiB file limit.", 413)
+                payload = path.read_bytes()
+        if token and any(token.encode(encoding) in payload for encoding in ("utf-8", "utf-16-le", "utf-16-be")):
+            raise SyncError("The database contains the GitHub token outside its settings table.", 422)
+        return payload, version
+
+    @contextmanager
+    def _incoming(self, payload: bytes):
+        if len(payload) > MAX_SNAPSHOT_BYTES:
+            raise SyncError("The snapshot exceeds 100 MiB.", 413)
+        if not payload.startswith(b"SQLite format 3\x00"):
+            raise SyncError("The snapshot is not a SQLite database.", 422)
+        with self._temporary_path() as path:
+            path.write_bytes(payload)
+            uri = path.resolve().as_uri() + "?mode=ro&immutable=1"
+            try:
+                with closing(sqlite3.connect(uri, uri=True)) as db:
+                    db.execute("PRAGMA trusted_schema = OFF")
+                    if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                        raise SyncError("The SQLite snapshot failed its integrity check.", 422)
+                    tables = _tables(db)
+                    yield uri, tables, _version(db, tables)
+            except sqlite3.DatabaseError as exc:
+                raise SyncError("The SQLite snapshot is invalid or the local database is busy.", 422) from exc
+
+    def describe(self, payload: bytes) -> DatabaseVersion:
+        with self._incoming(payload) as (_, _, version):
+            return version
+
+    def backups(self) -> list[str]:
+        return sorted(
+            (path.name for path in self.backup_dir.glob("trade-*.sqlite3")
+             if BACKUP_NAME.fullmatch(path.name) and path.is_file() and not path.is_symlink()),
+            reverse=True,
+        )
+
+    def read_backup(self, name: str) -> bytes:
+        if name not in self.backups():
+            raise SyncError("The backup was not found.", 404)
+        path = self.backup_dir / name
+        if path.stat().st_size > MAX_SNAPSHOT_BYTES:
+            raise SyncError("The backup exceeds 100 MiB.", 413)
+        return path.read_bytes()
+
+    def _backup(self, token: str) -> None:
+        payload, _ = self.snapshot(token)
+        self.backup_dir.mkdir(exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        with self._temporary_path() as path:
+            path.write_bytes(payload)
+            path.replace(self.backup_dir / f"trade-{stamp}.sqlite3")
+        for name in self.backups()[5:]:
+            (self.backup_dir / name).unlink()
+
+    def restore(self, payload: bytes, current: DatabaseVersion, token: str, settings: dict) -> None:
+        with self._incoming(payload) as (uri, incoming_tables, _):
+            with closing(self.connect()) as db, db:
+                db.execute("ATTACH DATABASE ? AS incoming", (uri,))
+                db.execute("BEGIN IMMEDIATE")
+                tables = _tables(db)
+                if tables != incoming_tables:
+                    raise SyncError("The snapshot uses a different database schema.", 422)
+                if _version(db, tables) != current:
+                    raise SyncError("Local data changed during sync. Review it and try again.", 409)
+                self._backup(token)
+                for table, columns in tables.items():
+                    name = _identifier(table)
+                    fields = ", ".join(_identifier(column[0]) for column in columns)
+                    db.execute(f"DELETE FROM main.{name}")
+                    db.execute(f"INSERT INTO main.{name} ({fields}) SELECT {fields} FROM incoming.{name}")
+                if db.execute("SELECT 1 FROM incoming.sqlite_master WHERE name = 'sqlite_sequence'").fetchone():
+                    for table in tables:
+                        db.execute("DELETE FROM main.sqlite_sequence WHERE name = ?", (table,))
+                        db.execute(
+                            "INSERT INTO main.sqlite_sequence SELECT name, seq FROM incoming.sqlite_sequence WHERE name = ?",
+                            (table,),
+                        )
+                if db.execute("PRAGMA main.foreign_key_check").fetchone():
+                    raise SyncError("The snapshot contains invalid database references.", 422)
+                self._save(db, settings)
