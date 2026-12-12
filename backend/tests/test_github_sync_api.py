@@ -324,7 +324,7 @@ def test_legacy_django_snapshot_restores_by_column_name_without_losing_journal_d
             client,
             "REMOTE/USDT",
             entryImage=data_url,
-            entrySetup="legacy setup description",
+            setup="legacy setup description",
             mistake="legacy lesson retained",
         )
         store = SyncStore(path)
@@ -419,7 +419,7 @@ def test_legacy_django_snapshot_restores_by_column_name_without_losing_journal_d
         assert symbols(client) == ["REMOTE/USDT"]
 
         trades = checked(client.get(TRADES))["trades"]
-        assert trades[0]["entrySetup"] == "legacy setup description"
+        assert trades[0]["setup"] == "legacy setup description"
         assert trades[0]["mistake"] == "legacy lesson retained"
         assert client.get(trades[0]["entryImage"]).content == image
 
