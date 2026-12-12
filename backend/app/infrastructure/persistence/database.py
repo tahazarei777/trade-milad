@@ -1,17 +1,15 @@
-"""SQLite lifecycle. The table names match databases produced by the old application."""
+"""SQLite lifecycle and the Piccolo migration entry point."""
 import asyncio
 from contextlib import closing
-import json
 import os
 import sqlite3
-from datetime import datetime, timezone
 import sys
 from pathlib import Path
 
 from piccolo.columns import Serial
 from piccolo.engine.sqlite import SQLiteEngine
-from .models import TABLES
 
+from .models import TABLES
 
 QUEUE_TABLE = "github_sync_queue"
 QUEUE_TRIGGER_PREFIX = "trademilad_queue_"
@@ -25,113 +23,63 @@ def data_directory() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-def decode_json(value):
-    return json.loads(value) if isinstance(value, str) else value
-
-
-def decode_datetime(value):
-    if value is None:
-        return None
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-
-
-DB = SQLiteEngine(path=str(data_directory() / "trade.sqlite3"))
+DB = SQLiteEngine(path=str(data_directory() / "trade.sqlite3"), timeout=15)
 for table in TABLES:
     table._meta.db = DB
 
 
 def _validate_application_schema(db: sqlite3.Connection) -> None:
+    """Fail closed if an existing application table is missing required fields."""
     for table in TABLES:
         name = table._meta.tablename
-        columns = {row[1]: row for row in db.execute(f'PRAGMA table_info("{name}")')}
+        columns = {
+            row[1]: row
+            for row in db.execute(f'PRAGMA table_info("{name}")')
+        }
         for column in table._meta.columns:
             field = column._meta.db_column_name
             actual = columns.get(field)
             if actual is None or bool(actual[5]) != column._meta.primary_key:
                 raise RuntimeError(f"Incompatible SQLite schema for {name}.{field}.")
-        if isinstance(table._meta.primary_key, Serial) and columns["id"][2].upper() != "INTEGER":
-            raise RuntimeError(f"Incompatible SQLite primary key for {name}.")
+        if isinstance(table._meta.primary_key, Serial):
+            primary_key = columns.get("id")
+            if primary_key is None or primary_key[2].upper() != "INTEGER":
+                raise RuntimeError(f"Incompatible SQLite primary key for {name}.")
 
 
-def _migrate_to_v1(db: sqlite3.Connection) -> None:
-    for table in TABLES:
-        for ddl in table.create_table(if_not_exists=True).ddl:
-            db.execute(ddl)
-    _validate_application_schema(db)
-    for ddl in (
-        "CREATE UNIQUE INDEX IF NOT EXISTS uq_candle_market_time ON candles(exchange, symbol, timeframe, open_time)",
-        "CREATE UNIQUE INDEX IF NOT EXISTS uq_market_sync_identity ON market_sync_states(exchange, symbol, timeframe)",
-        "CREATE UNIQUE INDEX IF NOT EXISTS uq_journal_batch_source_row ON journal_trades(import_batch_id, source_row_number)",
-        "CREATE INDEX IF NOT EXISTS idx_drawing_market_z ON drawings(exchange, symbol, timeframe, z_index)",
-    ):
-        db.execute(ddl)
-    db.execute("""
-        INSERT INTO chart_settings (setting_key, schema_version, settings, created_at, updated_at)
-        SELECT 'drawing-tools:' || tool_id, 1, settings, created_at, updated_at
-        FROM drawing_tool_settings AS legacy
-        WHERE NOT EXISTS (
-            SELECT 1 FROM chart_settings WHERE setting_key = 'drawing-tools:' || legacy.tool_id
-        )
-    """)
-    db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-    db.execute("""
-        CREATE TABLE github_sync_queue (
-            id INTEGER PRIMARY KEY CHECK (id = 1),
-            revision INTEGER NOT NULL DEFAULT 0,
-            status TEXT NOT NULL CHECK (status IN ('idle', 'pending', 'in_progress', 'completed', 'conflict')),
-            attempts INTEGER NOT NULL DEFAULT 0,
-            retry_at REAL NOT NULL DEFAULT 0,
-            upload_digest TEXT,
-            upload_blob TEXT,
-            tracking INTEGER NOT NULL DEFAULT 1
-        )
-    """)
-    has_data = any(db.execute(f'SELECT 1 FROM "{table._meta.tablename}" LIMIT 1').fetchone() for table in TABLES)
-    has_baseline = db.execute("SELECT 1 FROM settings WHERE key = 'base_blob' AND value != 'null'").fetchone()
-    db.execute("INSERT INTO github_sync_queue (id, status) VALUES (1, ?)",
-               ("pending" if has_data or has_baseline else "idle",))
-    for table in TABLES:
-        name = table._meta.tablename
-        for operation in ("INSERT", "UPDATE", "DELETE"):
-            db.execute(f"""
-                CREATE TRIGGER "{QUEUE_TRIGGER_PREFIX}{name}_{operation.lower()}"
-                AFTER {operation} ON "{name}"
-                BEGIN
-                    UPDATE github_sync_queue
-                    SET revision = revision + 1,
-                        status = CASE WHEN status IN ('idle', 'completed') THEN 'pending' ELSE status END
-                    WHERE id = 1 AND tracking = 1;
-                END
-            """)
-
-
-MIGRATIONS = (_migrate_to_v1,)
-
-
-def _migrate_database(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existed = path.exists()
-    with closing(sqlite3.connect(path, timeout=5)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if not 0 <= version <= len(MIGRATIONS):
-            raise RuntimeError(f"Unsupported SQLite schema version {version}.")
-        if version < len(MIGRATIONS):
-            if existed:
-                names = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-                if not names.intersection(table._meta.tablename for table in TABLES):
-                    raise RuntimeError("The existing SQLite file has no recognized application tables.")
-                if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-                    raise RuntimeError("The existing SQLite file failed its integrity check.")
-            for target, migrate in enumerate(MIGRATIONS[version:], start=version + 1):
-                migrate(db)
-                db.execute(f"PRAGMA user_version = {target}")
+def _validate_database(path: Path) -> None:
+    with closing(sqlite3.connect(path)) as db:
+        integrity = db.execute("PRAGMA quick_check").fetchall()
+        if integrity != [("ok",)]:
+            raise RuntimeError("The SQLite database failed its integrity check.")
         _validate_application_schema(db)
-        if db.execute("SELECT id FROM github_sync_queue WHERE id = 1").fetchone() is None:
+
+        queue = db.execute(
+            f'SELECT id FROM "{QUEUE_TABLE}" WHERE id = 1'
+        ).fetchone()
+        if queue is None:
             raise RuntimeError("The SQLite sync queue is missing its state.")
+
+        migration_table = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'migration'"
+        ).fetchone()
+        if migration_table is None:
+            raise RuntimeError("Piccolo's migration history table is missing.")
 
 
 async def initialize_database() -> None:
-    await asyncio.to_thread(_migrate_database, Path(DB.path))
+    """Run the registered Piccolo migrations, then validate the resulting file."""
+    path = Path(DB.path).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    # The Android packaging step includes app/**/*.py, so keep Piccolo's
+    # configuration inside the app package rather than at backend root.
+    os.environ.setdefault("PICCOLO_CONF", "app.piccolo_conf")
+
+    from piccolo.apps.migrations.commands.forwards import run_forwards
+
+    result = await run_forwards(app_name="trade_persistence")
+    if not result.success:
+        raise RuntimeError(result.message or "Piccolo database migration failed.")
+
+    await asyncio.to_thread(_validate_database, path)
