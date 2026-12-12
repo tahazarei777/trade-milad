@@ -2,7 +2,7 @@
 # ==========================================
 # Python / FastAPI - Backend
 # ==========================================
-
+*Build
 # Virtual environments
 .venv/
 venv/
@@ -10,6 +10,9 @@ env/
 ENV/
 .trade-build
 .trade-android-build/
+.trade-signing/
+*.keystore
+*.jks
 android/.gradle/
 android/local.properties
 release/Trade.apk
