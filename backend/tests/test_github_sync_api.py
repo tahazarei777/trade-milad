@@ -313,8 +313,6 @@ def test_restore_backup_recovers_previous_rows_and_preserves_settings_from_incom
         assert symbols(client) == ["LOCAL/USDT"]
 
 
-@pytest.mark.parametrize(("invalid_format", "status"), [("text", 422), ("schema", 422), ("sha", 502)])
-
 def test_legacy_django_snapshot_restores_by_column_name_without_losing_journal_data(devices):
     remote, device = devices
     image = b"\x89PNG\r\n\x1a\nlegacy-journal-image"
@@ -432,6 +430,7 @@ def test_legacy_django_snapshot_restores_by_column_name_without_losing_journal_d
         assert marker == ("local_device", "keep-local-migration-history")
 
 
+@pytest.mark.parametrize(("invalid_format", "status"), [("text", 422), ("schema", 422), ("sha", 502)])
 def test_bad_remote_snapshot_does_not_replace_local_db(devices, invalid_format, status):
     remote, device = devices
     with device("laptop") as (client, path):
