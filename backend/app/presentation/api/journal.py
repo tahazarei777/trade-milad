@@ -542,6 +542,8 @@ async def update_journal_trade(trade_id: int, entry: JournalEdit):
 @router.delete("/trades")
 async def delete_journal_trades(trades: Annotated[list[JournalRevision], Field(min_length=1)]):
     revisions = {trade.id: trade.updatedAt for trade in trades}
+    if len(revisions) != len(trades):
+        raise HTTPException(422, "هر معامله فقط یک بار در درخواست حذف وارد شود.")
     ids = list(revisions)
     async with DB.transaction(transaction_type=TransactionType.immediate):
         for start in range(0, len(ids), 200):

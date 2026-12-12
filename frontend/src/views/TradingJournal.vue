@@ -2,7 +2,7 @@
   <div class="journal-page" dir="rtl">
     <header class="journal-header">
       <div class="journal-brand">
-        <button class="back-button" type="button" @click="$emit('close')">← بازگشت به نمودار</button>
+        <button class="back-button" type="button" @click="closeJournal">← بازگشت به نمودار</button>
         <div>
           <h1>ژورنال معاملاتی</h1>
           <p>ثبت، بررسی و ارزیابی عملکرد معاملات</p>
@@ -300,7 +300,7 @@ import { deleteJournalTrades, getJournalTrades, saveJournalTrade, type JournalTr
 import { pullGitHub, pushGitHub, pushGitHubOnExit } from '../services/github-sync.service'
 
 const { show } = useToast()
-defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: [] }>()
 
 interface Trade {
   id: number
@@ -344,6 +344,7 @@ const syncing = ref(false)
 const pendingImages = ref(0)
 let originalTrade: Trade | undefined
 let journalChanged = false
+let reloadOnClose = false
 let formVersion = 0
 const journalNumber = new Intl.NumberFormat('fa-IR')
 const selectedTrades = ref<Trade[]>([])
@@ -724,7 +725,10 @@ async function syncNow() {
   syncing.value = true
   try {
     const pulled = await pullGitHub()
-    if (pulled.changed) await fetchTrades()
+    if (pulled.changed) {
+      reloadOnClose = true
+      await fetchTrades()
+    }
     const pushed = await pushGitHub()
     journalChanged = false
     show(pushed.message, 'success')
@@ -733,6 +737,11 @@ async function syncNow() {
   } finally {
     syncing.value = false
   }
+}
+
+function closeJournal() {
+  if (reloadOnClose) window.location.reload()
+  else emit('close')
 }
 
 onMounted(fetchTrades)

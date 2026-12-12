@@ -1,0 +1,421 @@
+import base64
+from contextlib import closing, contextmanager
+from hashlib import sha1
+import json
+import sqlite3
+from time import monotonic, sleep
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.infrastructure.persistence.database import DB
+from app.infrastructure.persistence.github_sync_store import SyncStore
+from app.main import app
+from app.presentation.api import github_sync
+
+
+TOKEN_A = "ghp_test_credential_on_device_a"
+TOKEN_B = "ghp_test_credential_on_device_b"
+GITHUB = "/repos/trader/journal"
+API = "/api/github/"
+TRADES = "/api/journal/trades"
+
+
+def blob_sha(content):
+    return sha1(f"blob {len(content)}\0".encode() + content, usedforsecurity=False).hexdigest()
+
+
+class FakeGitHub:
+    def __init__(self):
+        self.head = "1" * 40
+        self.file_commit = None
+        self.content = None
+        self.private = True
+        self.fail = False
+        self.timeout = False
+        self.race_on_put = False
+        self.race_on_tree = False
+        self.on_contents = None
+        self.on_download = None
+        self.mismatched_blob = False
+        self.calls = []
+        self.pending_blob = None
+
+    def next_commit(self):
+        self.head = f"{int(self.head or '0', 16) + 1:040x}"
+        return self.head
+
+    def write(self, payload):
+        self.content = payload
+        self.file_commit = self.next_commit()
+
+    def handle(self, request):
+        assert request.url.host == "api.github.com"
+        token = request.headers.get("authorization", "").removeprefix("Bearer ")
+        if self.timeout:
+            raise httpx.ReadTimeout("GitHub mock timeout", request=request)
+        if token not in {TOKEN_A, TOKEN_B} or self.fail:
+            return httpx.Response(401, json={"message": f"Bad credential {token}"})
+        path = request.url.path.removeprefix(GITHUB)
+        method = request.method
+        body = json.loads(request.content) if request.content else {}
+        self.calls.append((method, path, body))
+
+        def response(data, status=200):
+            return httpx.Response(status, json=data)
+
+        if (method, path) == ("GET", ""):
+            return response({"private": self.private, "default_branch": "main", "permissions": {"push": True}})
+        if path == "/git/ref/heads/main":
+            return response({"object": {"sha": self.head}}) if self.head else response({"message": "Empty repository"}, 409)
+        if path == "/contents/trade.sqlite3" and method == "GET":
+            assert request.headers["accept"] == "application/vnd.github.object+json"
+            assert request.url.params["ref"] == self.head
+            if self.on_contents:
+                self.on_contents()
+            if self.content is None:
+                return response({"message": "Not Found"}, 404)
+            large = len(self.content) > github_sync.CONTENTS_LIMIT
+            return response({
+                "type": "file", "size": len(self.content),
+                "sha": "0" * 40 if self.mismatched_blob else blob_sha(self.content),
+                "encoding": "none" if large else "base64",
+                "content": "" if large else base64.b64encode(self.content).decode(),
+            })
+        if (method, path) == ("GET", "/commits"):
+            assert request.url.params["path"] == "trade.sqlite3"
+            assert request.url.params["sha"] == self.head
+            return response([{"sha": self.file_commit}])
+        if method == "GET" and path.startswith("/git/blobs/"):
+            assert path.endswith(blob_sha(self.content))
+            if self.on_download:
+                self.on_download()
+            return response({"encoding": "base64", "content": base64.b64encode(self.content).decode()})
+        if (method, path) == ("PUT", "/contents/trade.sqlite3"):
+            assert body["message"].startswith("sync: ") and " from " in body["message"]
+            if self.race_on_put or body.get("sha") != (blob_sha(self.content) if self.content else None):
+                return response({"message": "The database SHA changed"}, 409)
+            assert body.get("branch") == ("main" if self.head else None)
+            self.write(base64.b64decode(body["content"], validate=True))
+            return response({"commit": {"sha": self.file_commit}, "content": {"sha": blob_sha(self.content)}})
+        if method == "GET" and path == f"/git/commits/{self.head}":
+            return response({"tree": {"sha": "a" * 40}})
+        if (method, path) == ("POST", "/git/blobs"):
+            self.pending_blob = base64.b64decode(body["content"], validate=True)
+            return response({"sha": blob_sha(self.pending_blob)}, 201)
+        if (method, path) == ("POST", "/git/trees"):
+            assert body["base_tree"] == "a" * 40
+            assert body["tree"] == [{
+                "type": "blob", "mode": "100644", "path": "trade.sqlite3", "sha": blob_sha(self.pending_blob),
+            }]
+            if self.race_on_tree:
+                self.next_commit()
+            return response({"sha": "b" * 40}, 201)
+        if (method, path) == ("POST", "/git/commits"):
+            assert body["tree"] == "b" * 40
+            assert body["message"].startswith("sync: ")
+            return response({"sha": "c" * 40}, 201)
+        if (method, path) == ("PATCH", "/git/refs/heads/main"):
+            assert body == {"sha": "c" * 40, "force": False}
+            self.content = self.pending_blob
+            self.head = self.file_commit = body["sha"]
+            return response({"object": {"sha": self.head}})
+        raise AssertionError(f"Unexpected GitHub request: {method} {path}")
+
+
+@pytest.fixture
+def devices(tmp_path, monkeypatch):
+    remote = FakeGitHub()
+
+    def client(config):
+        return httpx.AsyncClient(
+            base_url="https://api.github.com",
+            transport=httpx.MockTransport(remote.handle),
+            headers={"Authorization": f"Bearer {config.token}"},
+        )
+
+    monkeypatch.setattr(github_sync, "_client", client)
+
+    @contextmanager
+    def device(name):
+        folder = tmp_path / name
+        folder.mkdir(exist_ok=True)
+        path = folder / "trade.sqlite3"
+        with monkeypatch.context() as local:
+            local.setattr(DB, "path", str(path))
+            with TestClient(app) as handle:
+                yield handle, path
+
+    return remote, device
+
+
+def checked(response):
+    assert response.is_success, response.text
+    return response.json()
+
+
+def configure(client, token=TOKEN_A, enabled=False):
+    return checked(client.put(API + "settings", json={
+        "github_owner": "trader", "github_repo": "journal", "github_token": token,
+        "sync_enabled": enabled,
+    }))
+
+
+def entry(symbol, **fields):
+    return {"symbol": symbol, "entryAt": "2026-12-12T10:00", "position": "لانگ",
+            "entryPrice": 100, "quantity": 2, "exitPrice": 120, "fees": 1, **fields}
+
+
+def create(client, symbol, **fields):
+    return checked(client.post(TRADES, json=entry(symbol, **fields)))
+
+
+def symbols(client):
+    return [row["symbol"] for row in checked(client.get(TRADES))["trades"]]
+
+
+def test_manual_journal_writes_survive_reopen_and_reject_stale_requests(devices):
+    _, device = devices
+    image = b"\x89PNG\r\n\x1a\n"
+    data_url = "data:image/png;base64," + base64.b64encode(image).decode()
+    with device("phone") as (client, path):
+        first = create(client, "BTC/USDT", entryImage=data_url)
+        second = create(client, "ETH/USDT")
+        assert float(first["pnl"]) == 39
+        assert client.get(first["entryImage"]).content == image
+        assert "data:image" not in client.get(TRADES).text
+        bad = client.post(TRADES, json=entry("BAD/USDT", entryImage="data:image/svg+xml;base64,PHN2Zz4="))
+        assert bad.status_code == 422
+        edited = checked(client.patch(f"{TRADES}/{first['id']}", json={
+            **entry("SOL/USDT", mistake="saved"), "updatedAt": first["updatedAt"],
+        }))
+        assert client.patch(f"{TRADES}/{first['id']}", json={
+            **entry("STALE/USDT"), "updatedAt": first["updatedAt"],
+        }).status_code == 409
+        revisions = [{key: row[key] for key in ("id", "updatedAt")} for row in (second, first)]
+        assert client.request("DELETE", TRADES, json=revisions).status_code == 409
+        assert symbols(client) == ["SOL/USDT", "ETH/USDT"]
+
+    with device("phone") as (client, path):
+        assert symbols(client) == ["SOL/USDT", "ETH/USDT"]
+        assert client.get(edited["entryImage"]).content == image
+        assert checked(client.request("DELETE", TRADES, json=[
+            {key: row[key] for key in ("id", "updatedAt")} for row in (second, edited)
+        ])) == {"deleted": 2}
+    with device("phone") as (client, path):
+        assert symbols(client) == []
+
+
+def test_contents_first_push_update_and_second_device_pull(devices):
+    remote, device = devices
+    remote.head = None
+    with device("laptop") as (client, path):
+        assert checked(client.get(API + "status"))["enabled"] is False
+        configure(client)
+        assert checked(client.post(API + "test"))["ok"]
+        assert checked(client.post(API + "pull"))["changed"] is False
+        create(client, "BTC/USDT")
+        assert checked(client.post(API + "push"))["changed"] is True
+        first_sha = blob_sha(remote.content)
+        create(client, "ETH/USDT")
+        assert checked(client.post(API + "push"))["changed"] is True
+        puts = [body for method, _, body in remote.calls if method == "PUT"]
+        assert len(puts) == 2
+        assert "sha" not in puts[0]
+        assert puts[1]["sha"] == first_sha
+        assert TOKEN_A.encode() not in remote.content
+        assert checked(client.post(API + "push"))["changed"] is False
+    with device("phone") as (client, path):
+        configure(client, TOKEN_B, enabled=True)
+        assert checked(client.post(API + "pull", json={"automatic": True}))["changed"] is True
+        assert symbols(client) == ["BTC/USDT", "ETH/USDT"]
+        status = checked(client.get(API + "status"))
+        assert status["last_pull"]
+        assert status["token_configured"]
+        assert "github_token" not in status["settings"]
+        assert checked(client.post(API + "pull"))["changed"] is False
+
+
+def test_divergence_requires_confirmation_and_backup_is_restorable(devices):
+    remote, device = devices
+    with device("laptop") as (client, _):
+        configure(client)
+        create(client, "BASE/USDT")
+        checked(client.post(API + "push"))
+    with device("phone") as (client, _):
+        configure(client, TOKEN_B)
+        checked(client.post(API + "pull"))
+        create(client, "REMOTE/USDT")
+        checked(client.post(API + "push"))
+    uploaded = remote.content
+    with device("laptop") as (client, path):
+        store = SyncStore(path)
+        store.save({"device_preference": "dark"})
+        create(client, "LOCAL/USDT")
+        for request in (lambda: client.post(API + "pull"), lambda: client.post(API + "push")):
+            assert request().status_code == 409
+        assert symbols(client) == ["BASE/USDT", "LOCAL/USDT"]
+        assert remote.content == uploaded
+        assert checked(client.get(API + "status"))["error"]
+        assert checked(client.post(API + "pull", json={"overwrite_local": True}))["changed"] is True
+        assert symbols(client) == ["BASE/USDT", "REMOTE/USDT"]
+        backup = store.backups()[0]
+        backup_path = path.parent / "backups" / backup
+        assert TOKEN_A.encode() not in backup_path.read_bytes()
+        with closing(sqlite3.connect(backup_path)) as snapshot:
+            assert snapshot.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+            assert snapshot.execute("SELECT 1 FROM sqlite_master WHERE name='settings'").fetchone() is None
+        assert client.post(API + "restore", json={"backup": "../trade.sqlite3"}).status_code == 404
+        for _ in range(6):
+            checked(client.post(API + "restore", json={"backup": store.backups()[0]}))
+        assert len(store.backups()) == 5
+        assert all(TOKEN_A.encode() not in (backup_path.parent / name).read_bytes() for name in store.backups())
+        assert store.settings()["github_token"] == TOKEN_A
+        assert store.settings()["device_preference"] == "dark"
+
+
+def test_restore_backup_recovers_previous_rows_and_preserves_settings_from_incoming(devices):
+    remote, device = devices
+    with device("laptop") as (client, path):
+        configure(client)
+        store = SyncStore(path)
+        create(client, "REMOTE/USDT")
+        snapshot_path = path.parent / "remote.sqlite3"
+        snapshot_path.write_bytes(store.snapshot(TOKEN_A)[0])
+        with closing(sqlite3.connect(snapshot_path)) as db, db:
+            db.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execute("INSERT INTO settings VALUES (?, ?)", ("github_token", json.dumps(TOKEN_B)))
+        remote.write(snapshot_path.read_bytes())
+    with device("phone") as (client, path):
+        configure(client, TOKEN_A)
+        store = SyncStore(path)
+        store.save({"local_setting": "preserve"})
+        create(client, "LOCAL/USDT")
+        checked(client.post(API + "pull", json={"overwrite_local": True}))
+        assert symbols(client) == ["REMOTE/USDT"]
+        assert store.settings()["github_token"] == TOKEN_A
+        checked(client.post(API + "restore", json={"backup": store.backups()[0]}))
+        assert symbols(client) == ["LOCAL/USDT"]
+        assert store.settings()["local_setting"] == "preserve"
+        backup = store.backups()[0]
+        (path.parent / "backups" / backup).write_bytes(b"broken backup")
+        assert client.post(API + "restore", json={"backup": backup}).status_code == 422
+        assert symbols(client) == ["LOCAL/USDT"]
+
+
+@pytest.mark.parametrize(("invalid_format", "status"), [("text", 422), ("schema", 422), ("sha", 502)])
+def test_bad_remote_snapshot_does_not_replace_local_db(devices, invalid_format, status):
+    remote, device = devices
+    with device("laptop") as (client, path):
+        configure(client)
+        create(client, "LOCAL/USDT")
+        if invalid_format == "sha":
+            remote.write(SyncStore(path).snapshot(TOKEN_A)[0])
+            remote.mismatched_blob = True
+        elif invalid_format == "schema":
+            invalid = path.parent / "other.sqlite3"
+            with closing(sqlite3.connect(invalid)) as db:
+                db.execute("CREATE TABLE other (id INTEGER)")
+            remote.write(invalid.read_bytes())
+        else:
+            remote.write(b"Invalid SQLite file")
+        rejected = client.post(API + "pull", json={"overwrite_local": True})
+        assert rejected.status_code == status
+        assert symbols(client) == ["LOCAL/USDT"]
+        assert SyncStore(path).backups() == []
+
+
+@pytest.mark.parametrize("phase", ["contents", "download"])
+def test_large_snapshot_git_data_and_local_write_fence(devices, phase):
+    remote, device = devices
+    with device("laptop") as (client, path):
+        configure(client)
+        row = create(client, "LARGE/USDT")
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE journal_trades SET raw_data = ? WHERE id = ?",
+                       (json.dumps({"large": "x" * (1024 * 1024 + 2048)}), row["id"]))
+        assert checked(client.post(API + "push"))["changed"] is True
+        assert len(remote.content) > github_sync.CONTENTS_LIMIT
+        assert [path for method, path, _ in remote.calls if method == "POST"] == [
+            "/git/blobs", "/git/trees", "/git/commits",
+        ]
+    with device("phone") as (client, path):
+        configure(client)
+        row = create(client, "LOCAL/USDT")
+
+        def local_write():
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("UPDATE journal_trades SET symbol = 'RACE' WHERE id = ?", (row["id"],))
+
+        setattr(remote, "on_" + phase, local_write)
+        assert client.post(API + "pull", json={"overwrite_local": True}).status_code == 409
+        assert SyncStore(path).backups() == []
+        assert symbols(client) == ["RACE"]
+        setattr(remote, "on_" + phase, None)
+        assert checked(client.post(API + "pull", json={"overwrite_local": True}))["changed"] is True
+        assert symbols(client) == ["LARGE/USDT"]
+
+
+@pytest.mark.parametrize("large", [False, True])
+def test_remote_write_race_keeps_original_snapshot(devices, large):
+    remote, device = devices
+    with device("laptop") as (client, path):
+        configure(client)
+        create(client, "BASE/USDT")
+        checked(client.post(API + "push"))
+        original = remote.content
+        row = create(client, "PENDING/USDT")
+        if large:
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("UPDATE journal_trades SET raw_data = ? WHERE id = ?",
+                           (json.dumps({"large": "x" * (1024 * 1024 + 2048)}), row["id"]))
+            remote.race_on_tree = True
+        else:
+            remote.race_on_put = True
+        assert client.post(API + "push").status_code == 409
+        assert remote.content == original
+        assert symbols(client) == ["BASE/USDT", "PENDING/USDT"]
+
+
+def test_token_validation_redaction_and_network_errors(devices, caplog):
+    remote, device = devices
+    with device("laptop") as (client, path):
+        configure(client)
+        store = SyncStore(path)
+        remote.private = False
+        assert client.post(API + "test").status_code == 403
+        remote.private = True
+        invalid = client.put(API + "settings", json={"github_token": {"secret": TOKEN_B}})
+        assert invalid.status_code == 422
+        assert TOKEN_B not in invalid.text
+        rejected_token = "ghp_rejected_test_credential"
+        rejected = client.put(API + "settings", json={"github_token": rejected_token})
+        assert rejected.status_code == 502
+        assert rejected_token not in rejected.text
+        assert store.settings()["github_token"] == TOKEN_A
+        remote.fail = True
+        for route in ("test", "pull", "push"):
+            failed = client.post(API + route)
+            assert failed.status_code == 502
+            assert TOKEN_A not in failed.text
+        assert "[redacted]" in client.get(API + "status").text
+        assert TOKEN_A not in client.get(API + "status").text + caplog.text
+        remote.fail = False
+        remote.timeout = True
+        assert "ReadTimeout" in client.post(API + "pull").json()["message"]
+        assert client.get("/health").is_success
+        assert client.post(API + "pull", headers={"Origin": "https://external.example"}).status_code == 403
+
+
+def test_background_sync_pushes_a_committed_change_after_startup_pull(devices):
+    remote, device = devices
+    with device("phone") as (client, _):
+        configure(client, enabled=True)
+        checked(client.post(API + "pull", json={"automatic": True}))
+        create(client, "AUTOMATIC/USDT")
+        deadline = monotonic() + 6
+        while not checked(client.get(API + "status"))["last_push"] and monotonic() < deadline:
+            sleep(0.1)
+        assert remote.content is not None
+        assert checked(client.get(API + "status"))["last_push"]

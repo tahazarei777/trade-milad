@@ -73,7 +73,13 @@ class SyncStore:
 
     def settings(self) -> dict:
         with closing(self.connect()) as db:
-            return {key: json.loads(value) for key, value in db.execute("SELECT key, value FROM settings")}
+            values = {}
+            for key, value in db.execute("SELECT key, value FROM settings"):
+                try:
+                    values[key] = json.loads(value)
+                except (ValueError, TypeError):
+                    values[key] = value
+            return values
 
     @staticmethod
     def _save(db: sqlite3.Connection, settings: dict) -> None:
@@ -134,9 +140,10 @@ class SyncStore:
                     if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                         raise SyncError("The SQLite snapshot failed its integrity check.", 422)
                     tables = _tables(db)
-                    yield uri, tables, _version(db, tables)
+                    version = _version(db, tables)
             except sqlite3.DatabaseError as exc:
-                raise SyncError("The SQLite snapshot is invalid or the local database is busy.", 422) from exc
+                raise SyncError("The SQLite snapshot is invalid.", 422) from exc
+            yield uri, tables, version
 
     def describe(self, payload: bytes) -> DatabaseVersion:
         with self._incoming(payload) as (_, _, version):
@@ -168,8 +175,9 @@ class SyncStore:
             (self.backup_dir / name).unlink()
 
     def restore(self, payload: bytes, current: DatabaseVersion, token: str, settings: dict) -> None:
-        with self._incoming(payload) as (uri, incoming_tables, _):
+        with self._incoming(payload) as (uri, incoming_tables, incoming_version):
             with closing(self.connect()) as db, db:
+                db.execute("PRAGMA foreign_keys = OFF")
                 db.execute("ATTACH DATABASE ? AS incoming", (uri,))
                 db.execute("BEGIN IMMEDIATE")
                 tables = _tables(db)
@@ -192,4 +200,6 @@ class SyncStore:
                         )
                 if db.execute("PRAGMA main.foreign_key_check").fetchone():
                     raise SyncError("The snapshot contains invalid database references.", 422)
+                if _version(db, tables) != incoming_version:
+                    raise SyncError("The snapshot could not be restored without changing its data.", 422)
                 self._save(db, settings)

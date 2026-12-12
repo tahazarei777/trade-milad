@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_
 from starlette.concurrency import run_in_threadpool
 
 from app.infrastructure.persistence.database import DB
-from app.infrastructure.persistence.github_sync_store import MAX_SNAPSHOT_BYTES, SyncError, SyncStore
+from app.infrastructure.persistence.github_sync_store import MAX_SNAPSHOT_BYTES, DatabaseVersion, SyncError, SyncStore
 
 
 CONTENTS_LIMIT = 1024 * 1024
@@ -128,11 +128,15 @@ class GitHub:
         self.contents = "/contents/" + quote(config.github_db_path, safe="/")
         self.heads = "/heads/" + quote(config.github_branch, safe="/")
 
+    def safe_message(self, message: object) -> str:
+        return str(message).replace(self.config.token, "[redacted]")[:300]
+
     async def request(self, method: str, path: str, *, allow: tuple[int, ...] = (), **kwargs):
         try:
             response = await self.client.request(method, self.repo + path, **kwargs)
         except httpx.RequestError as exc:
-            raise SyncError(f"GitHub connection failed ({type(exc).__name__}).", 502) from exc
+            detail = self.safe_message(exc)
+            raise SyncError(f"GitHub connection failed ({type(exc).__name__}): {detail}", 502) from exc
         if response.status_code in allow:
             return None
         if not response.is_success:
@@ -140,10 +144,10 @@ class GitHub:
                 message = response.json().get("message", "")
             except (ValueError, AttributeError):
                 message = ""
-            message = str(message).replace(self.config.token, "[redacted]")
+            message = self.safe_message(message)
             code = response.status_code
             status = 409 if code == 409 else 502
-            raise SyncError(f"GitHub HTTP {code}" + (f": {message[:300]}" if message else "."), status)
+            raise SyncError(f"GitHub HTTP {code}" + (f": {message}" if message else "."), status)
         return response.json()
 
     async def head(self) -> str | None:
@@ -162,7 +166,10 @@ class GitHub:
     async def file(self, head: str | None) -> RemoteFile | None:
         if head is None:
             return None
-        data = await self.request("GET", self.contents, allow=(404,), params={"ref": head})
+        data = await self.request(
+            "GET", self.contents, allow=(404,), params={"ref": head},
+            headers={"Accept": "application/vnd.github.object+json"},
+        )
         if data is None:
             return None
         if not isinstance(data, dict) or data.get("type") != "file":
@@ -279,7 +286,9 @@ class SyncService:
                 return _result("GitHub sync settings saved.")
             return _result("Connected to the private GitHub repository.")
 
-    async def pull(self, github: GitHub, state: dict, remote: RemoteFile | None, options: SyncRequest) -> dict:
+    async def pull(
+        self, github: GitHub, state: dict, remote: RemoteFile | None, options: SyncRequest, current: DatabaseVersion,
+    ) -> dict:
         stamp = _now()
         if remote is None:
             if state.get("base_blob"):
@@ -292,7 +301,6 @@ class SyncService:
         if remote.blob == state.get("base_blob"):
             await self.remember(state, base_commit=remote.commit, last_pull=stamp, error=None)
             return _result("The GitHub database content has not changed.")
-        current = await run_in_threadpool(self.store.version)
         payload = await github.download(remote)
         incoming = await run_in_threadpool(self.store.describe, payload)
         updates = {**remote.state(incoming.digest), "last_pull": stamp, "error": None}
@@ -351,7 +359,11 @@ class SyncService:
                     github = GitHub(config, client)
                     if action == "push":
                         return await self.push(github, state, options, background)
-                    return await self.pull(github, state, await github.file(await github.head()), options)
+                    current = await run_in_threadpool(self.store.version)
+                    remote = await github.file(await github.head())
+                    result = await self.pull(github, state, remote, options, current)
+                    self.last_attempt = None
+                    return result
             except (SyncError, sqlite3.Error, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 error = _public_error(exc)
                 await self.remember(state, error=str(error))
@@ -363,6 +375,7 @@ class SyncService:
             version = await run_in_threadpool(self.store.version)
             payload = await run_in_threadpool(self.store.read_backup, name)
             await run_in_threadpool(self.store.restore, payload, version, self.config(state).token, {"error": None})
+            self.last_attempt = None
             return _result("Backup restored. The previous local database was backed up.", changed=True)
 
     async def watch(self) -> None:
