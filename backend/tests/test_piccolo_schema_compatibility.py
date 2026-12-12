@@ -10,7 +10,7 @@ from app.infrastructure.persistence.github_sync_store import (
 
 def test_device_local_migration_tables_are_not_syncable(tmp_path):
     path = tmp_path / "metadata.sqlite3"
-    with closing(sqlite3.connect(path)) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute("CREATE TABLE django_migrations (id INTEGER PRIMARY KEY)")
         db.execute("CREATE TABLE migration (id INTEGER PRIMARY KEY)")
         db.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -25,7 +25,7 @@ def test_column_order_and_equivalent_sqlite_types_are_compatible(tmp_path):
     local_path = tmp_path / "local.sqlite3"
     incoming_path = tmp_path / "incoming.sqlite3"
 
-    with closing(sqlite3.connect(local_path)) as local:
+    with closing(sqlite3.connect(local_path)) as local, local:
         local.execute(
             "CREATE TABLE journal_trades "
             "(id INTEGER PRIMARY KEY, symbol VARCHAR(64), raw_data TEXT)"
@@ -35,7 +35,7 @@ def test_column_order_and_equivalent_sqlite_types_are_compatible(tmp_path):
             "VALUES (1, 'BTC/USDT', '{\"note\":\"kept\"}')"
         )
         local.execute("ATTACH DATABASE ? AS incoming", (str(incoming_path),))
-        with closing(sqlite3.connect(incoming_path)) as incoming:
+        with closing(sqlite3.connect(incoming_path)) as incoming, incoming:
             incoming.execute(
                 "CREATE TABLE journal_trades "
                 "(raw_data TEXT, symbol CHAR(64), id INTEGER PRIMARY KEY)"
