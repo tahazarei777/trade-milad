@@ -4,14 +4,18 @@ import asyncio
 import base64
 import binascii
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha1
 import json
+import logging
 from pathlib import Path
 import re
 import sqlite3
+from time import monotonic
 from urllib.parse import quote
+from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, Request
@@ -27,6 +31,19 @@ from app.infrastructure.persistence.github_sync_store import (
 
 CONTENTS_LIMIT = 1024 * 1024
 QUEUE_POLL_SECONDS = 2
+_logger = logging.getLogger("uvicorn.error.trade_sync")
+_sync_trace: ContextVar[tuple[str, str, float] | None] = ContextVar("github_sync_trace", default=None)
+
+
+def _log_stage(stage: str, *, status: int | None = None, error: Exception | None = None) -> None:
+    trace = _sync_trace.get()
+    if trace is not None:
+        request_id, operation, started = trace
+        _logger.info(
+            "github_sync request_id=%s operation=%s stage=%s elapsed_ms=%d status=%s error=%s",
+            request_id, operation, stage, int((monotonic() - started) * 1000), status,
+            type(error).__name__ if error is not None else None,
+        )
 
 
 def _now() -> str:
@@ -131,12 +148,15 @@ class GitHub:
     def safe_message(self, message: object) -> str:
         return str(message).replace(self.config.token, "[redacted]")[:300]
 
-    async def request(self, method: str, path: str, *, allow: tuple[int, ...] = (), **kwargs):
+    async def request(self, method: str, path: str, *, stage: str, allow: tuple[int, ...] = (), **kwargs):
+        _log_stage(f"github.{stage}.request")
         try:
             response = await self.client.request(method, self.repo + path, **kwargs)
         except httpx.RequestError as exc:
+            _log_stage(f"github.{stage}.failed", error=exc)
             detail = self.safe_message(exc)
             raise SyncError(f"GitHub connection failed ({type(exc).__name__}): {detail}", 502) from exc
+        _log_stage(f"github.{stage}.response", status=response.status_code)
         if response.status_code in allow:
             return None
         if not response.is_success:
@@ -148,15 +168,20 @@ class GitHub:
             code = response.status_code
             status = 409 if code == 409 else 502
             raise SyncError(f"GitHub HTTP {code}" + (f": {message}" if message else "."), status)
-        return response.json()
+        try:
+            return response.json()
+        except ValueError as exc:
+            _log_stage(f"github.{stage}.invalid_json", status=response.status_code, error=exc)
+            raise
 
     async def head(self) -> str | None:
-        repository = await self.request("GET", "")
+        repository = await self.request("GET", "", stage="repository")
+        _log_stage("validate_repository")
         if repository.get("private") is not True:
             raise SyncError("Choose a private GitHub repository.", 403)
         if repository.get("permissions", {}).get("push") is False:
             raise SyncError("The GitHub token needs write access to repository contents.", 403)
-        branch = await self.request("GET", "/git/ref" + self.heads, allow=(409,))
+        branch = await self.request("GET", "/git/ref" + self.heads, stage="branch", allow=(409,))
         if branch is None:
             if self.config.github_branch != repository.get("default_branch"):
                 raise SyncError("Use the default branch or initialize the repository first.")
@@ -167,7 +192,7 @@ class GitHub:
         if head is None:
             return None
         data = await self.request(
-            "GET", self.contents, allow=(404,), params={"ref": head},
+            "GET", self.contents, stage="contents", allow=(404,), params={"ref": head},
             headers={"Accept": "application/vnd.github.object+json"},
         )
         if data is None:
@@ -178,7 +203,8 @@ class GitHub:
         if size > MAX_SNAPSHOT_BYTES:
             raise SyncError("The GitHub snapshot exceeds 100 MiB.", 413)
         commits = await self.request(
-            "GET", "/commits", params={"path": self.config.github_db_path, "sha": head, "per_page": 1},
+            "GET", "/commits", stage="file_history",
+            params={"path": self.config.github_db_path, "sha": head, "per_page": 1},
         )
         if not commits:
             raise SyncError("GitHub did not return a commit for the database file.", 502)
@@ -190,7 +216,7 @@ class GitHub:
     async def download(self, remote: RemoteFile) -> bytes:
         encoded = remote.encoded
         if encoded is None:
-            blob = await self.request("GET", f"/git/blobs/{remote.blob}")
+            blob = await self.request("GET", f"/git/blobs/{remote.blob}", stage="download_blob")
             if blob.get("encoding") != "base64":
                 raise SyncError("GitHub returned an unsupported blob encoding.", 502)
             encoded = blob["content"]
@@ -206,7 +232,7 @@ class GitHub:
         if not base or remote is None or remote.commit == base:
             return
         comparison = await self.request(
-            "GET", f"/compare/{quote(base, safe='')}...{quote(remote.commit, safe='')}",
+            "GET", f"/compare/{quote(base, safe='')}...{quote(remote.commit, safe='')}", stage="compare_history",
             allow=(404, 409, 422), params={"per_page": 1},
         )
         if not comparison or comparison.get("status") != "ahead":
@@ -221,25 +247,28 @@ class GitHub:
                 body["branch"] = self.config.github_branch
             if remote is not None:
                 body["sha"] = remote.blob
-            uploaded = await self.request("PUT", self.contents, json=body)
+            uploaded = await self.request("PUT", self.contents, stage="write_contents", json=body)
             return RemoteFile(uploaded["commit"]["sha"], uploaded["content"]["sha"], len(payload))
         if head is None:
             raise SyncError("Initialize the GitHub branch with a commit before pushing a database over 1 MiB.", 409)
-        parent = await self.request("GET", f"/git/commits/{head}")
-        blob = await self.request("POST", "/git/blobs", json={"encoding": "base64", "content": encoded})
+        parent = await self.request("GET", f"/git/commits/{head}", stage="read_commit")
+        blob = await self.request("POST", "/git/blobs", stage="write_blob", json={"encoding": "base64", "content": encoded})
         tree = await self.request(
-            "POST", "/git/trees",
+            "POST", "/git/trees", stage="write_tree",
             json={"base_tree": parent["tree"]["sha"], "tree": [
                 {"path": self.config.github_db_path, "mode": "100644", "type": "blob", "sha": blob["sha"]},
             ]},
         )
         commit = await self.request(
-            "POST", "/git/commits", json={"message": message, "tree": tree["sha"], "parents": [head]},
+            "POST", "/git/commits", stage="write_commit",
+            json={"message": message, "tree": tree["sha"], "parents": [head]},
         )
-        branch = await self.request("GET", "/git/ref" + self.heads)
+        branch = await self.request("GET", "/git/ref" + self.heads, stage="recheck_branch")
         if branch["object"]["sha"] != head:
             raise SyncError("The GitHub branch changed during upload. Pull before pushing again.", 409)
-        await self.request("PATCH", "/git/refs" + self.heads, json={"sha": commit["sha"], "force": False})
+        await self.request(
+            "PATCH", "/git/refs" + self.heads, stage="update_branch", json={"sha": commit["sha"], "force": False},
+        )
         return RemoteFile(commit["sha"], blob["sha"], len(payload))
 
 
@@ -249,6 +278,7 @@ class SyncService:
         self.lock = asyncio.Lock()
 
     async def status(self) -> dict:
+        _log_stage("read_status")
         state = await run_in_threadpool(self.store.settings)
         queue = await run_in_threadpool(self.store.queue)
         config = self.config(state)
@@ -280,7 +310,9 @@ class SyncService:
             await run_in_threadpool(self.store.save, updates)
 
     async def connection_settings(self, values: dict, save: bool) -> dict:
+        _log_stage("wait_for_lock")
         async with self.lock:
+            _log_stage("validate_settings")
             state = await run_in_threadpool(self.store.settings)
             config = self.config(state, values)
             previous = self.config(state)
@@ -323,7 +355,9 @@ class SyncService:
             else:
                 await self.remember(state, **updates, **clear_error)
             return _result("The GitHub database content has not changed.")
+        _log_stage("download_snapshot")
         payload = await github.download(remote)
+        _log_stage("validate_snapshot")
         incoming = await run_in_threadpool(self.store.describe, payload)
         updates = {**remote.state(incoming.digest), "last_pull": stamp}
         if incoming == current:
@@ -335,12 +369,14 @@ class SyncService:
         has_local_edits = current.digest != state["synced_digest"] if state.get("synced_digest") else current.has_data
         if has_local_edits and (options.automatic or not options.overwrite_local):
             raise SyncError("Local and GitHub data both changed. Review the data before confirming a pull.", 409)
+        _log_stage("apply_snapshot")
         await run_in_threadpool(
             self.store.restore, payload, current, github.config.token, {**updates, "error": None}, pulled=True,
         )
         return _result("Database pulled from GitHub. A local backup was saved.", changed=True)
 
     async def push(self, github: GitHub, state: dict, entry: QueuedUpload) -> dict:
+        _log_stage("create_snapshot")
         payload, version = await run_in_threadpool(self.store.snapshot, github.config.token)
         blob = _blob_sha(payload)
         head = await github.head()
@@ -371,6 +407,7 @@ class SyncService:
         uploaded = await github.upload(payload, state, head, remote)
         if uploaded.blob != blob:
             raise SyncError("GitHub did not acknowledge the uploaded database SHA.", 502)
+        _log_stage("verify_upload")
         confirmed = await github.file(await github.head())
         if confirmed is None:
             raise SyncError("The uploaded database could not yet be verified on GitHub.", 502)
@@ -392,8 +429,11 @@ class SyncService:
                     entry = await run_in_threadpool(self.store.claim, options.automatic)
                     if entry is None:
                         return _result("No queued upload is ready.")
+                    _log_stage("queue_claimed")
                 else:
+                    _log_stage("read_queue")
                     entry = await run_in_threadpool(self.store.queue)
+                _log_stage("validate_settings")
                 config.require_connection()
                 async with _client(config) as client:
                     github = GitHub(config, client)
@@ -407,6 +447,7 @@ class SyncService:
                     return await self.pull(github, state, remote, options, current, entry)
             except (SyncError, sqlite3.Error, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 error = _public_error(exc)
+                _log_stage("sync_failed", status=error.status, error=exc)
                 await run_in_threadpool(self.store.defer, retry=action == "push", error=error)
                 raise error from None
 
@@ -422,10 +463,13 @@ class SyncService:
     async def watch(self) -> None:
         while True:
             await asyncio.sleep(QUEUE_POLL_SECONDS)
+            trace = _sync_trace.set((uuid4().hex, "worker_push", monotonic()))
             try:
                 await self.sync("push", SyncRequest(automatic=True))
             except (SyncError, sqlite3.Error, OSError, ValueError):
                 continue
+            finally:
+                _sync_trace.reset(trace)
 
 
 def _public_error(error: Exception) -> SyncError:
@@ -452,15 +496,29 @@ async def _lifespan(app):
 router = APIRouter(prefix="/api/github", tags=["github-sync"], lifespan=_lifespan)
 
 
-async def _respond(operation):
+async def _respond(request: Request, action: str, operation):
+    request_id = request.headers.get("x-trade-sync-request-id", "")
+    if not re.fullmatch(r"tm-[a-z0-9]{1,12}-[a-z0-9]{1,8}", request_id):
+        request_id = uuid4().hex
+    trace = _sync_trace.set((request_id, action, monotonic()))
+    _log_stage("request")
     try:
-        return await operation()
+        result = await operation()
+        _log_stage("complete", status=200)
+        return result
     except (SyncError, sqlite3.Error, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         error = _public_error(exc)
+        _log_stage("failed", status=error.status, error=exc)
         return JSONResponse(status_code=error.status, content={"ok": False, "message": str(error)})
+    except Exception as exc:
+        _log_stage("failed", status=500, error=exc)
+        raise
+    finally:
+        _sync_trace.reset(trace)
 
 
 async def _write_body(request: Request) -> dict:
+    _log_stage("validate_request")
     origin = request.headers.get("origin")
     if origin and origin not in {
         str(request.base_url).rstrip("/"), "http://localhost:5173", "http://127.0.0.1:5173",
@@ -471,28 +529,29 @@ async def _write_body(request: Request) -> dict:
 
 @router.get("/status")
 async def github_status(request: Request):
-    return await _respond(request.app.state.github_sync.status)
+    return await _respond(request, "status", request.app.state.github_sync.status)
 
 
 @router.post("/test")
 async def github_test(request: Request):
     async def test():
         return await request.app.state.github_sync.connection_settings(await _write_body(request), save=False)
-    return await _respond(test)
+    return await _respond(request, "test", test)
 
 
 @router.put("/settings")
 async def github_settings(request: Request):
     async def save():
         return await request.app.state.github_sync.connection_settings(await _write_body(request), save=True)
-    return await _respond(save)
+    return await _respond(request, "settings", save)
 
 
 async def _sync_request(request: Request, action: str):
     async def sync():
         options = SyncRequest.model_validate(await _write_body(request))
+        _log_stage("wait_for_lock")
         return await request.app.state.github_sync.sync(action, options)
-    return await _respond(sync)
+    return await _respond(request, action, sync)
 
 
 @router.post("/pull")
@@ -510,4 +569,4 @@ async def github_restore(request: Request):
     async def restore():
         options = RestoreRequest.model_validate(await _write_body(request))
         return await request.app.state.github_sync.restore(options.backup)
-    return await _respond(restore)
+    return await _respond(request, "restore", restore)

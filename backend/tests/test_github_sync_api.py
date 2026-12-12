@@ -417,6 +417,42 @@ def test_token_validation_redaction_and_network_errors(devices, caplog):
         assert client.post(API + "pull", headers={"Origin": "https://external.example"}).status_code == 403
 
 
+def test_request_diagnostics_show_stages_and_status_without_secrets(devices, caplog):
+    remote, device = devices
+    with device("laptop") as (client, _), caplog.at_level("INFO", logger="uvicorn.error.trade_sync"):
+        configure(client)
+        caplog.clear()
+        remote.fail = True
+        response = client.post(
+            API + "test", json={"github_token": TOKEN_A},
+            headers={
+                "X-Trade-Sync-Request-Id": "tm-fixture-1",
+                "Cookie": "trade_session=fixture-cookie",
+                "Authorization": "Bearer fixture-local-authorization",
+            },
+        )
+        assert response.status_code == 502
+        assert "GitHub HTTP 401" in response.json()["message"]
+        assert all("request_id=tm-fixture-1 operation=test" in record.getMessage() for record in caplog.records)
+        assert "stage=validate_request" in caplog.text
+        assert "stage=github.repository.request" in caplog.text
+        assert any("stage=github.repository.response" in line and "status=401" in line
+                   for line in caplog.text.splitlines())
+        assert any("stage=failed" in line and "status=502" in line for line in caplog.text.splitlines())
+        assert all(secret not in caplog.text for secret in (
+            TOKEN_A, "fixture-cookie", "fixture-local-authorization", GITHUB, "Bad credential",
+        ))
+
+        caplog.clear()
+        remote.fail = False
+        remote.timeout = True
+        response = client.post(API + "test", headers={"X-Trade-Sync-Request-Id": TOKEN_B})
+        assert response.status_code == 502
+        assert any("stage=github.repository.failed" in line and "error=ReadTimeout" in line
+                   for line in caplog.text.splitlines())
+        assert TOKEN_B not in caplog.text and "GitHub mock timeout" not in caplog.text
+
+
 def test_background_sync_pushes_a_committed_change_after_startup_pull(devices):
     remote, device = devices
     with device("phone") as (client, _):
