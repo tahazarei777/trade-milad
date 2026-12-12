@@ -7,7 +7,27 @@ def repository = rootProject.projectDir.parentFile
 def packaging = new File(repository, '.trade-android-build')
 def wheels = new File(packaging, 'wheels')
 def pythonSources = layout.buildDirectory.dir('generated/tradePython')
-def frontend = new File(repository, 'frontend/dist')
+def frontend = new File(repository, 'frontend')
+def frontendOutput = layout.buildDirectory.dir('generated/tradeWeb')
+def signingDirectory = new File(repository, '.trade-signing')
+def signingPropertiesFile = new File(signingDirectory, 'signing.properties')
+def signingProperties = new Properties()
+if (signingPropertiesFile.isFile()) {
+    signingPropertiesFile.withInputStream { signingProperties.load(it) }
+}
+def signingValue = { String environment, String property ->
+    System.getenv(environment) ?: signingProperties.getProperty(property)
+}
+def signingPath = signingValue('TRADE_ANDROID_SIGNING_STORE', 'storeFile')
+def releaseKeyStore = signingPath ? new File(signingPath) : null
+if (releaseKeyStore && !releaseKeyStore.isAbsolute()) {
+    releaseKeyStore = new File(signingDirectory, signingPath)
+}
+def releaseStorePassword = signingValue('TRADE_ANDROID_SIGNING_STORE_PASSWORD', 'storePassword')
+def releaseKeyAlias = signingValue('TRADE_ANDROID_SIGNING_ALIAS', 'keyAlias')
+def releaseKeyPassword = signingValue('TRADE_ANDROID_SIGNING_KEY_PASSWORD', 'keyPassword')
+// Certificate of the distributed Android 0.3.0 APK.
+def releaseCertificate = 'a8e6188ac85d22542e3d8be99ba5efcb5d924124350457f80a3447422fcb7214'
 
 android {
     namespace 'ir.trademilad.app'
@@ -18,15 +38,22 @@ android {
         applicationId 'ir.trademilad.app'
         minSdk 24
         targetSdk 35
-        versionCode 1
-        versionName '0.3.0'
+        versionCode 2
+        versionName '0.4.0'
         ndk { abiFilters 'arm64-v8a' }
     }
 
+    signingConfigs {
+        release {
+            storeFile = releaseKeyStore
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
+        }
+    }
     buildTypes {
         release {
-            // Sign the sideload build with the build machine's Android debug key.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
         }
     }
 }
@@ -49,18 +76,56 @@ chaquopy {
     }
 }
 
+def validateSigning = tasks.register('validateTradeReleaseIdentity') {
+    doLast {
+        if (project.properties.keySet().any { it.startsWith('android.injected.signing.') }) {
+            throw new GradleException('Use the Trade Milad release signing configuration rather than a Gradle signing override.')
+        }
+        if (!releaseKeyStore?.isFile() || !releaseStorePassword || !releaseKeyAlias || !releaseKeyPassword) {
+            throw new GradleException('Configure the existing Trade Milad signing key in .trade-signing/signing.properties or the signing environment variables.')
+        }
+        def fingerprint
+        try {
+            def keyStore = java.security.KeyStore.getInstance(releaseKeyStore, releaseStorePassword.toCharArray())
+            def key = keyStore.getKey(releaseKeyAlias, releaseKeyPassword.toCharArray())
+            def certificate = keyStore.getCertificate(releaseKeyAlias)
+            if (key instanceof java.security.PrivateKey && certificate != null) {
+                fingerprint = java.security.MessageDigest.getInstance('SHA-256')
+                    .digest(certificate.encoded).encodeHex().toString()
+            }
+        } catch (java.security.GeneralSecurityException | IOException ignored) {
+            throw new GradleException('The configured Trade Milad signing key could not be opened.')
+        }
+        if (fingerprint != releaseCertificate) {
+            throw new GradleException('The configured signing certificate differs from the installed-release certificate.')
+        }
+    }
+}
+
+def buildFrontend = tasks.register('buildTradeFrontend', Exec) {
+    workingDir(frontend)
+    def npm = System.getProperty('os.name').startsWith('Windows') ? ['cmd.exe', '/d', '/c', 'npm.cmd'] : ['npm']
+    commandLine(npm + ['run', 'build', '--', '--outDir', frontendOutput.get().asFile.absolutePath, '--emptyOutDir'])
+    outputs.dir(frontendOutput)
+    outputs.upToDateWhen { false }
+}
+
 def preparePython = tasks.register('prepareTradePython', Sync) {
+    dependsOn(buildFrontend)
     into(pythonSources)
     from(new File(repository, 'backend')) { include 'app/**/*.py' }
-    from(frontend) { into 'trade_web' }
+    from(frontendOutput) { into 'trade_web' }
     doFirst {
-        if (!new File(frontend, 'index.html').isFile()) {
-            throw new GradleException('Build the Vue frontend using Build-Trade-Android.ps1.')
+        if (!frontendOutput.get().file('index.html').asFile.isFile()) {
+            throw new GradleException('The Vue production build did not produce index.html.')
         }
     }
 }
 
 tasks.configureEach {
+    if (name == 'preReleaseBuild') {
+        dependsOn(validateSigning)
+    }
     if (name ==~ /merge.*PythonSources/) {
         dependsOn(preparePython)
     }

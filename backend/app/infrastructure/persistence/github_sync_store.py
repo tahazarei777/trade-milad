@@ -9,11 +9,15 @@ from pathlib import Path
 import re
 import sqlite3
 from tempfile import NamedTemporaryFile
+from time import time
 from uuid import uuid4
 
+from .database import QUEUE_TABLE, QUEUE_TRIGGER_PREFIX
 
 MAX_SNAPSHOT_BYTES = 100 * 1024 * 1024
 BACKUP_NAME = re.compile(r"trade-\d{8}T\d{12}Z\.sqlite3")
+RETRY_BASE_SECONDS = 5
+RETRY_MAX_SECONDS = 300
 
 
 class SyncError(Exception):
@@ -28,6 +32,20 @@ class DatabaseVersion:
     has_data: bool
 
 
+@dataclass(frozen=True)
+class QueuedUpload:
+    revision: int
+    status: str
+    attempts: int
+    retry_at: float
+    upload_digest: str | None
+    upload_blob: str | None
+
+
+def _retry_delay(attempts: int) -> int:
+    return min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2 ** min(max(0, attempts - 1), 10))
+
+
 def _identifier(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
@@ -35,7 +53,7 @@ def _identifier(name: str) -> str:
 def _tables(db: sqlite3.Connection, schema: str = "main") -> dict:
     tables = {}
     for name, sql in db.execute(f"SELECT name, sql FROM {schema}.sqlite_master WHERE type = 'table' ORDER BY name"):
-        if name.lower() == "settings" or name.startswith("sqlite_"):
+        if name.lower() in {"settings", QUEUE_TABLE} or name.startswith("sqlite_"):
             continue
         if not sql or sql.lstrip().upper().startswith("CREATE VIRTUAL TABLE"):
             raise SyncError("The snapshot has an unsupported SQLite table.", 422)
@@ -68,8 +86,8 @@ class SyncStore:
 
     def initialize(self) -> None:
         with closing(self.connect()) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             db.execute("INSERT OR IGNORE INTO settings VALUES ('device_id', ?)", (json.dumps(uuid4().hex),))
+            db.execute("UPDATE github_sync_queue SET status = 'pending' WHERE status = 'in_progress'")
 
     def settings(self) -> dict:
         with closing(self.connect()) as db:
@@ -92,6 +110,73 @@ class SyncStore:
         with closing(self.connect()) as db, db:
             self._save(db, settings)
 
+    def configure(self, settings: dict, destination_changed: bool) -> None:
+        with closing(self.connect()) as db, db:
+            self._save(db, settings)
+            if destination_changed:
+                db.execute("""
+                    UPDATE github_sync_queue
+                    SET status = CASE WHEN status = 'idle' THEN 'idle' ELSE 'pending' END,
+                        revision = revision + 1, attempts = 0, retry_at = 0,
+                        upload_digest = NULL, upload_blob = NULL
+                    WHERE id = 1
+                """)
+
+    @staticmethod
+    def _queue(db: sqlite3.Connection) -> QueuedUpload:
+        return QueuedUpload(*db.execute("""
+            SELECT revision, status, attempts, retry_at, upload_digest, upload_blob
+            FROM github_sync_queue WHERE id = 1
+        """).fetchone())
+
+    def queue(self) -> QueuedUpload:
+        with closing(self.connect()) as db:
+            return self._queue(db)
+
+    def claim(self, automatic: bool) -> QueuedUpload | None:
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            entry = self._queue(db)
+            now = time()
+            if automatic and (entry.status != "pending" or entry.retry_at > now):
+                return None
+            attempts = entry.attempts + 1
+            db.execute("""
+                UPDATE github_sync_queue SET status = 'in_progress', attempts = ?, retry_at = ? WHERE id = 1
+            """, (attempts, now + _retry_delay(attempts)))
+            return self._queue(db)
+
+    def stage_upload(self, revision: int, digest: str, blob: str) -> bool:
+        with closing(self.connect()) as db, db:
+            return db.execute("""
+                UPDATE github_sync_queue SET upload_digest = ?, upload_blob = ?
+                WHERE id = 1 AND status = 'in_progress' AND revision = ?
+            """, (digest, blob, revision)).rowcount == 1
+
+    def complete(self, revision: int, settings: dict) -> None:
+        with closing(self.connect()) as db, db:
+            self._save(db, settings)
+            db.execute("""
+                UPDATE github_sync_queue
+                SET status = CASE WHEN revision = ? THEN 'completed' ELSE 'pending' END,
+                    attempts = 0, retry_at = 0, upload_digest = NULL, upload_blob = NULL
+                WHERE id = 1
+            """, (revision,))
+
+    def defer(self, *, retry: bool = False, error: SyncError | None = None) -> None:
+        with closing(self.connect()) as db, db:
+            if error:
+                self._save(db, {"error": str(error)})
+            if error and error.status == 409:
+                db.execute("UPDATE github_sync_queue SET status = 'conflict' WHERE id = 1")
+            elif retry:
+                db.execute("""
+                    UPDATE github_sync_queue SET status = 'pending', retry_at = ?
+                    WHERE id = 1 AND status = 'in_progress'
+                """, (time() + _retry_delay(self._queue(db).attempts),))
+            elif not error:
+                db.execute("UPDATE github_sync_queue SET status = 'pending', retry_at = 0 WHERE id = 1")
+
     def version(self) -> DatabaseVersion:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN")
@@ -111,7 +196,14 @@ class SyncStore:
         # freed settings pages before the redacted database reaches disk.
         with closing(self.connect()) as live, closing(sqlite3.connect(":memory:")) as copy:
             live.backup(copy)
+            trigger_names = copy.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'").fetchall()
+            for (name,) in trigger_names:
+                if name.startswith(QUEUE_TRIGGER_PREFIX):
+                    copy.execute(f"DROP TRIGGER {_identifier(name)}")
+            copy.execute("DROP TABLE IF EXISTS github_sync_queue")
             copy.execute("DROP TABLE IF EXISTS settings")
+            # A portable snapshot contains the application tables only.
+            copy.execute("PRAGMA user_version = 0")
             copy.commit()
             copy.execute("VACUUM")
             version = _version(copy, _tables(copy))
@@ -174,7 +266,7 @@ class SyncStore:
         for name in self.backups()[5:]:
             (self.backup_dir / name).unlink()
 
-    def restore(self, payload: bytes, current: DatabaseVersion, token: str, settings: dict) -> None:
+    def restore(self, payload: bytes, current: DatabaseVersion, token: str, settings: dict, *, pulled: bool = False) -> None:
         with self._incoming(payload) as (uri, incoming_tables, incoming_version):
             with closing(self.connect()) as db, db:
                 db.execute("PRAGMA foreign_keys = OFF")
@@ -186,6 +278,7 @@ class SyncStore:
                 if _version(db, tables) != current:
                     raise SyncError("Local data changed during sync. Review it and try again.", 409)
                 self._backup(token)
+                db.execute("UPDATE github_sync_queue SET tracking = 0 WHERE id = 1")
                 for table, columns in tables.items():
                     name = _identifier(table)
                     fields = ", ".join(_identifier(column[0]) for column in columns)
@@ -203,3 +296,9 @@ class SyncStore:
                 if _version(db, tables) != incoming_version:
                     raise SyncError("The snapshot could not be restored without changing its data.", 422)
                 self._save(db, settings)
+                db.execute("""
+                    UPDATE github_sync_queue
+                    SET status = ?, tracking = 1, revision = revision + 1,
+                        attempts = 0, retry_at = 0, upload_digest = NULL, upload_blob = NULL
+                    WHERE id = 1
+                """, ("completed" if pulled else "conflict",))

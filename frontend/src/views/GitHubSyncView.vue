@@ -25,6 +25,9 @@
       <dl v-if="status">
         <dt>آخرین دریافت</dt><dd>{{ formatDate(status.last_pull) }}</dd>
         <dt>آخرین ارسال</dt><dd>{{ formatDate(status.last_push) }}</dd>
+        <dt>صف ارسال</dt><dd>{{ queueLabels[status.queue.status] }}</dd>
+        <dt v-if="status.queue.retry_at && status.enabled">تلاش بعدی</dt>
+        <dd v-if="status.queue.retry_at && status.enabled">{{ formatDate(status.queue.retry_at) }}</dd>
         <dt v-if="status.error">خطا</dt><dd v-if="status.error">{{ status.error }}</dd>
       </dl>
       <div class="sync-actions">
@@ -61,6 +64,13 @@ const status = ref<GitHubStatus>()
 const busy = ref(false)
 const message = ref('')
 const backup = ref('')
+const queueLabels: Record<GitHubStatus['queue']['status'], string> = {
+  idle: 'خالی',
+  pending: 'در انتظار ارسال',
+  in_progress: 'در حال ارسال',
+  completed: 'تأییدشده در GitHub',
+  conflict: 'نیازمند بررسی',
+}
 
 function formatDate(value: string | null) {
   return value ? new Date(value).toLocaleString('fa-IR') : '—'
@@ -115,7 +125,7 @@ async function pull() {
 }
 
 async function restore() {
-  if (!window.confirm('پشتیبان جایگزین داده محلی شود؟ از داده فعلی یک پشتیبان ساخته می‌شود.')) return
+  if (!window.confirm('پشتیبان جایگزین داده محلی شود؟ از داده فعلی یک پشتیبان ساخته می‌شود و ارسال خودکار تا بررسی نسخه بازیابی‌شده متوقف می‌ماند.')) return
   await run(async () => {
     const result = await restoreGitHubBackup(backup.value)
     window.location.reload()

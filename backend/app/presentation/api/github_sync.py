@@ -3,7 +3,7 @@
 import asyncio
 import base64
 import binascii
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha1
@@ -20,10 +20,13 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_
 from starlette.concurrency import run_in_threadpool
 
 from app.infrastructure.persistence.database import DB
-from app.infrastructure.persistence.github_sync_store import MAX_SNAPSHOT_BYTES, DatabaseVersion, SyncError, SyncStore
+from app.infrastructure.persistence.github_sync_store import (
+    MAX_SNAPSHOT_BYTES, DatabaseVersion, QueuedUpload, SyncError, SyncStore,
+)
 
 
 CONTENTS_LIMIT = 1024 * 1024
+QUEUE_POLL_SECONDS = 2
 
 
 def _now() -> str:
@@ -113,9 +116,6 @@ class RemoteFile:
     size: int
     encoded: str | None = None
 
-    def matches(self, state: dict) -> bool:
-        return self.commit == state.get("base_commit") and self.blob == state.get("base_blob")
-
     def state(self, digest: str) -> dict:
         return {"base_commit": self.commit, "base_blob": self.blob, "synced_digest": digest}
 
@@ -202,6 +202,16 @@ class GitHub:
             raise SyncError("The downloaded file does not match the GitHub blob SHA.", 502)
         return content
 
+    async def check_history(self, base: str | None, remote: RemoteFile | None) -> None:
+        if not base or remote is None or remote.commit == base:
+            return
+        comparison = await self.request(
+            "GET", f"/compare/{quote(base, safe='')}...{quote(remote.commit, safe='')}",
+            allow=(404, 409, 422), params={"per_page": 1},
+        )
+        if not comparison or comparison.get("status") != "ahead":
+            raise SyncError("GitHub history changed or moved backward. Review both versions before syncing.", 409)
+
     async def upload(self, payload: bytes, state: dict, head: str | None, remote: RemoteFile | None) -> RemoteFile:
         message = f"sync: {_now()} from {state['device_id']}"
         encoded = base64.b64encode(payload).decode("ascii")
@@ -237,11 +247,10 @@ class SyncService:
     def __init__(self, store: SyncStore):
         self.store = store
         self.lock = asyncio.Lock()
-        self.last_attempt: str | None = None
-        self.pull_attempted = False
 
     async def status(self) -> dict:
         state = await run_in_threadpool(self.store.settings)
+        queue = await run_in_threadpool(self.store.queue)
         config = self.config(state)
         return {
             "enabled": config.sync_enabled, "last_pull": state.get("last_pull"),
@@ -249,6 +258,11 @@ class SyncService:
             "settings": config.model_dump(exclude={"github_token"}),
             "token_configured": bool(config.token),
             "backups": await run_in_threadpool(self.store.backups),
+            "queue": {
+                "status": queue.status, "revision": queue.revision, "attempts": queue.attempts,
+                "retry_at": datetime.fromtimestamp(queue.retry_at, timezone.utc).isoformat()
+                if queue.status == "pending" and queue.retry_at else None,
+            },
         }
 
     @staticmethod
@@ -278,95 +292,122 @@ class SyncService:
             if save:
                 updates = config.model_dump(exclude={"github_token"})
                 updates["github_token"] = config.token
-                if config.destination != previous.destination:
+                destination_changed = config.destination != previous.destination
+                if destination_changed:
                     updates.update(base_commit=None, base_blob=None, synced_digest=None, last_pull=None, last_push=None)
-                await self.remember(state, **updates, error=None)
-                self.last_attempt = None
-                self.pull_attempted = False
+                await run_in_threadpool(self.store.configure, {**updates, "error": None}, destination_changed)
                 return _result("GitHub sync settings saved.")
             return _result("Connected to the private GitHub repository.")
 
+    async def reconcile_upload(self, state: dict, remote: RemoteFile | None, entry: QueuedUpload) -> None:
+        if remote and entry.upload_digest and remote.blob == entry.upload_blob:
+            updates = remote.state(entry.upload_digest)
+            await self.remember(state, **updates, last_push=_now(), error=None)
+            state.update(updates)
+
     async def pull(
-        self, github: GitHub, state: dict, remote: RemoteFile | None, options: SyncRequest, current: DatabaseVersion,
+        self, github: GitHub, state: dict, remote: RemoteFile | None, options: SyncRequest,
+        current: DatabaseVersion, entry: QueuedUpload,
     ) -> dict:
         stamp = _now()
+        clear_error = {} if entry.status == "conflict" else {"error": None}
         if remote is None:
             if state.get("base_blob"):
                 raise SyncError("The previously synced file was removed from GitHub.", 409)
-            await self.remember(state, last_pull=stamp, error=None)
+            await self.remember(state, last_pull=stamp, **clear_error)
             return _result("There is no database on GitHub yet.")
-        if remote.matches(state):
-            await self.remember(state, last_pull=stamp, error=None)
-            return _result("The GitHub snapshot is already applied.")
         if remote.blob == state.get("base_blob"):
-            await self.remember(state, base_commit=remote.commit, last_pull=stamp, error=None)
+            updates = {"base_commit": remote.commit, "last_pull": stamp}
+            if current.digest == state.get("synced_digest"):
+                await run_in_threadpool(self.store.complete, entry.revision, {**updates, "error": None})
+            else:
+                await self.remember(state, **updates, **clear_error)
             return _result("The GitHub database content has not changed.")
         payload = await github.download(remote)
         incoming = await run_in_threadpool(self.store.describe, payload)
-        updates = {**remote.state(incoming.digest), "last_pull": stamp, "error": None}
+        updates = {**remote.state(incoming.digest), "last_pull": stamp}
         if incoming == current:
-            await self.remember(state, **updates)
+            await run_in_threadpool(self.store.complete, entry.revision, {**updates, "error": None})
             return _result("The local database already matches GitHub.")
         if incoming.digest == state.get("synced_digest"):
-            await self.remember(state, **updates)
+            await self.remember(state, **{**updates, **clear_error})
             return _result("The GitHub database still matches the last sync.")
         has_local_edits = current.digest != state["synced_digest"] if state.get("synced_digest") else current.has_data
         if has_local_edits and (options.automatic or not options.overwrite_local):
             raise SyncError("Local and GitHub data both changed. Review the data before confirming a pull.", 409)
-        await run_in_threadpool(self.store.restore, payload, current, github.config.token, updates)
+        await run_in_threadpool(
+            self.store.restore, payload, current, github.config.token, {**updates, "error": None}, pulled=True,
+        )
         return _result("Database pulled from GitHub. A local backup was saved.", changed=True)
 
-    async def push(self, github: GitHub, state: dict, options: SyncRequest, background: bool) -> dict:
-        version = await run_in_threadpool(self.store.version)
-        if options.automatic and (
-            version.digest == state.get("synced_digest") or (background and version.digest == self.last_attempt)
-        ):
-            return _result("There are no new local changes to upload.")
+    async def push(self, github: GitHub, state: dict, entry: QueuedUpload) -> dict:
         payload, version = await run_in_threadpool(self.store.snapshot, github.config.token)
-        if background:
-            self.last_attempt = version.digest
+        blob = _blob_sha(payload)
         head = await github.head()
         remote = await github.file(head)
+        await github.check_history(state.get("base_commit"), remote)
+        await self.reconcile_upload(state, remote, entry)
         if remote is None and state.get("base_blob"):
             raise SyncError("The previously synced file was removed from GitHub.", 409)
         if remote is not None:
-            if remote.blob != state.get("base_blob"):
+            matches = remote.blob == blob or (
+                remote.blob == state.get("base_blob") and state.get("synced_digest") == version.digest
+            )
+            if not matches and remote.blob != state.get("base_blob"):
                 content = await github.download(remote)
                 incoming = await run_in_threadpool(self.store.describe, content)
-                if incoming == version:
-                    await self.remember(state, **remote.state(version.digest), last_push=_now(), error=None)
-                    return _result("GitHub already has this database.")
-                if incoming.digest != state.get("synced_digest"):
+                matches = incoming == version
+                if not matches and incoming.digest != state.get("synced_digest"):
                     raise SyncError("The GitHub database changed. Pull before pushing local edits.", 409)
-            if state.get("synced_digest") == version.digest:
-                await self.remember(state, **remote.state(version.digest), last_push=_now(), error=None)
-                return _result("There are no new local changes to upload.")
+            if matches:
+                await run_in_threadpool(self.store.complete, entry.revision, {
+                    **remote.state(version.digest), "last_push": _now(), "error": None,
+                })
+                return _result("GitHub already has this database.")
+        staged = await run_in_threadpool(self.store.stage_upload, entry.revision, version.digest, blob)
+        if not staged:
+            await run_in_threadpool(self.store.defer)
+            return _result("A newer local change is queued for upload.")
         uploaded = await github.upload(payload, state, head, remote)
-        await self.remember(state, **uploaded.state(version.digest), last_push=_now(), error=None)
+        if uploaded.blob != blob:
+            raise SyncError("GitHub did not acknowledge the uploaded database SHA.", 502)
+        confirmed = await github.file(await github.head())
+        if confirmed is None:
+            raise SyncError("The uploaded database could not yet be verified on GitHub.", 502)
+        if confirmed.blob != blob:
+            raise SyncError("GitHub changed before upload verification. Both versions need review.", 409)
+        await run_in_threadpool(self.store.complete, entry.revision, {
+            **confirmed.state(version.digest), "last_push": _now(), "error": None,
+        })
         return _result("Database pushed to GitHub.", changed=True)
 
-    async def sync(self, action: str, options: SyncRequest, *, background: bool = False) -> dict:
+    async def sync(self, action: str, options: SyncRequest) -> dict:
         async with self.lock:
             state = await run_in_threadpool(self.store.settings)
             config = self.config(state)
-            if options.automatic and (not config.sync_enabled or (action == "push" and not self.pull_attempted)):
+            if options.automatic and not config.sync_enabled:
                 return _result("Automatic GitHub sync is inactive.")
-            if action == "pull":
-                self.pull_attempted = True
             try:
+                if action == "push":
+                    entry = await run_in_threadpool(self.store.claim, options.automatic)
+                    if entry is None:
+                        return _result("No queued upload is ready.")
+                else:
+                    entry = await run_in_threadpool(self.store.queue)
                 config.require_connection()
                 async with _client(config) as client:
                     github = GitHub(config, client)
                     if action == "push":
-                        return await self.push(github, state, options, background)
+                        return await self.push(github, state, entry)
                     current = await run_in_threadpool(self.store.version)
                     remote = await github.file(await github.head())
-                    result = await self.pull(github, state, remote, options, current)
-                    self.last_attempt = None
-                    return result
+                    if options.automatic or not options.overwrite_local:
+                        await github.check_history(state.get("base_commit"), remote)
+                    await self.reconcile_upload(state, remote, entry)
+                    return await self.pull(github, state, remote, options, current, entry)
             except (SyncError, sqlite3.Error, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 error = _public_error(exc)
-                await self.remember(state, error=str(error))
+                await run_in_threadpool(self.store.defer, retry=action == "push", error=error)
                 raise error from None
 
     async def restore(self, name: str) -> dict:
@@ -374,24 +415,17 @@ class SyncService:
             state = await run_in_threadpool(self.store.settings)
             version = await run_in_threadpool(self.store.version)
             payload = await run_in_threadpool(self.store.read_backup, name)
-            await run_in_threadpool(self.store.restore, payload, version, self.config(state).token, {"error": None})
-            self.last_attempt = None
-            return _result("Backup restored. The previous local database was backed up.", changed=True)
+            message = "Backup restored locally. Review the restored version before pushing it to GitHub."
+            await run_in_threadpool(self.store.restore, payload, version, self.config(state).token, {"error": message})
+            return _result(message, changed=True)
 
     async def watch(self) -> None:
-        with closing(self.store.connect()) as observer:
-            version = observer.execute("PRAGMA data_version").fetchone()[0]
-            while True:
-                await asyncio.sleep(2)
-                try:
-                    current = observer.execute("PRAGMA data_version").fetchone()[0]
-                    if current != version:
-                        version = current
-                        await self.sync("push", SyncRequest(automatic=True), background=True)
-                except (SyncError, sqlite3.Error, OSError, ValueError):
-                    # The request path records sanitized errors. Local edits
-                    # remain available for a later retry or a manual push.
-                    continue
+        while True:
+            await asyncio.sleep(QUEUE_POLL_SECONDS)
+            try:
+                await self.sync("push", SyncRequest(automatic=True))
+            except (SyncError, sqlite3.Error, OSError, ValueError):
+                continue
 
 
 def _public_error(error: Exception) -> SyncError:

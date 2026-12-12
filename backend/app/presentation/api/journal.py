@@ -465,6 +465,11 @@ class JournalEntry(BaseModel):
 
 
 class JournalEdit(JournalEntry):
+    entryAt: str = Field(default="", min_length=1, max_length=100)
+    symbol: str = Field(default="", min_length=1, max_length=64)
+    position: str = Field(default="", min_length=1, max_length=24)
+    entryPrice: PositiveAmount = Decimal(0)
+    quantity: PositiveAmount = Decimal(0)
     updatedAt: datetime
 
 
@@ -486,29 +491,49 @@ def _decode_image(value: str) -> tuple[str, bytes]:
     return header[5:-7], content
 
 
-def _manual_values(entry: JournalEntry) -> dict[str, Any]:
-    direction = -1 if entry.position.casefold() in {"شورت", "short"} else 1
-    pnl = (entry.exitPrice - entry.entryPrice) * entry.quantity * direction - entry.fees if entry.exitPrice else Decimal(0)
-    capital = entry.entryPrice * entry.quantity / max(entry.leverage, 1)
-    risk = abs(entry.entryPrice - entry.stopLoss) * entry.quantity
-    reward = abs(entry.takeProfit - entry.entryPrice) * entry.quantity
-    values = {
-        "entry_at": entry.entryAt, "symbol": entry.symbol.strip(), "position_type": entry.position,
-        "timeframe": entry.timeframe, "entry_setup": entry.setup, "entry_price": entry.entryPrice,
-        "quantity_coin": entry.quantity, "leverage": entry.leverage, "stop_loss": entry.stopLoss,
-        "take_profit": entry.takeProfit, "exit_at": entry.exitAt, "exit_price": entry.exitPrice,
-        "total_fee_usd": entry.fees, "mistake_note": entry.mistake, "market_condition": entry.marketCondition,
-        "pnl_usd": pnl, "capital_usd": capital, "pnl_percent": pnl / capital * 100 if capital else 0,
-        "risk_reward": reward / risk if risk else 0, "result_r": pnl / risk if risk and entry.exitPrice else 0,
-        "updated_at": datetime.now(timezone.utc),
-    }
-    if not values["symbol"]:
-        raise HTTPException(422, "نماد معامله الزامی است.")
-    for name, value in (("entry_image_label", entry.entryImage), ("exit_image_label", entry.exitImage)):
-        if value is not None:
-            if value:
-                _decode_image(value)
-            values[name] = value
+_ENTRY_FIELDS = {
+    "entryAt": "entry_at", "symbol": "symbol", "position": "position_type",
+    "timeframe": "timeframe", "setup": "entry_setup", "entryPrice": "entry_price",
+    "quantity": "quantity_coin", "leverage": "leverage", "stopLoss": "stop_loss",
+    "takeProfit": "take_profit", "exitAt": "exit_at", "exitPrice": "exit_price",
+    "fees": "total_fee_usd", "mistake": "mistake_note", "marketCondition": "market_condition",
+}
+_FINANCIAL_FIELDS = {
+    "entry_price", "exit_price", "quantity_coin", "leverage", "stop_loss", "take_profit",
+    "total_fee_usd", "position_type",
+}
+
+
+def _manual_values(entry: JournalEntry, previous: JournalTrade | None = None) -> dict[str, Any]:
+    fields = entry.model_dump(exclude_unset=previous is not None)
+    values = {column: fields[field] for field, column in _ENTRY_FIELDS.items() if field in fields}
+    if "symbol" in values:
+        values["symbol"] = values["symbol"].strip()
+        if not values["symbol"]:
+            raise HTTPException(422, "نماد معامله الزامی است.")
+    for field, column in (("entryImage", "entry_image_label"), ("exitImage", "exit_image_label")):
+        value = fields.get(field)
+        if value is None:
+            continue
+        if value:
+            _decode_image(value)
+        values[column] = value
+    if _FINANCIAL_FIELDS.intersection(values):
+        amounts = {name: values.get(name, getattr(previous, name, None)) for name in _FINANCIAL_FIELDS}
+        direction = -1 if (amounts["position_type"] or "").casefold() in {"شورت", "short"} else 1
+        price = amounts["entry_price"] or Decimal(0)
+        quantity = amounts["quantity_coin"] or Decimal(0)
+        exit_price = amounts["exit_price"]
+        pnl = (exit_price - price) * quantity * direction - (amounts["total_fee_usd"] or 0) if exit_price else Decimal(0)
+        capital = price * quantity / max(amounts["leverage"] or 1, 1)
+        risk = abs(price - (amounts["stop_loss"] or 0)) * quantity
+        reward = abs((amounts["take_profit"] or 0) - price) * quantity
+        values.update(
+            pnl_usd=pnl, capital_usd=capital, pnl_percent=pnl / capital * 100 if capital else 0,
+            risk_reward=reward / risk if risk else 0, result_r=pnl / risk if risk and exit_price else 0,
+        )
+    if values:
+        values["updated_at"] = datetime.now(timezone.utc)
     return values
 
 
@@ -527,15 +552,16 @@ async def create_journal_trade(entry: JournalEntry):
 
 @router.patch("/trades/{trade_id}")
 async def update_journal_trade(trade_id: int, entry: JournalEdit):
-    values = _manual_values(entry)
     async with DB.transaction(transaction_type=TransactionType.immediate):
         trade = await JournalTrade.objects().where(JournalTrade.id == trade_id).first()
         if trade is None:
             raise HTTPException(404, "معامله پیدا نشد.")
         _check_revision(trade, entry.updatedAt)
-        for name, value in values.items():
-            setattr(trade, name, value)
-        await trade.save(columns=list(values))
+        values = _manual_values(entry, trade)
+        if values:
+            for name, value in values.items():
+                setattr(trade, name, value)
+            await trade.save(columns=list(values))
     return _serialize_trade(trade)
 
 

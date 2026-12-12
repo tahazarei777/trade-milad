@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.infrastructure.persistence.database import DB
+from app.infrastructure.persistence import github_sync_store
 from app.infrastructure.persistence.github_sync_store import SyncStore
 from app.main import app
 from app.presentation.api import github_sync
@@ -34,6 +35,7 @@ class FakeGitHub:
         self.private = True
         self.fail = False
         self.timeout = False
+        self.commit_then_timeout = False
         self.race_on_put = False
         self.race_on_tree = False
         self.on_contents = None
@@ -69,6 +71,9 @@ class FakeGitHub:
             return response({"private": self.private, "default_branch": "main", "permissions": {"push": True}})
         if path == "/git/ref/heads/main":
             return response({"object": {"sha": self.head}}) if self.head else response({"message": "Empty repository"}, 409)
+        if method == "GET" and path.startswith("/compare/"):
+            base, target = path.removeprefix("/compare/").split("...")
+            return response({"status": "ahead" if int(target, 16) > int(base, 16) else "behind"})
         if path == "/contents/trade.sqlite3" and method == "GET":
             assert request.headers["accept"] == "application/vnd.github.object+json"
             assert request.url.params["ref"] == self.head
@@ -98,6 +103,9 @@ class FakeGitHub:
                 return response({"message": "The database SHA changed"}, 409)
             assert body.get("branch") == ("main" if self.head else None)
             self.write(base64.b64decode(body["content"], validate=True))
+            if self.commit_then_timeout:
+                self.commit_then_timeout = False
+                raise httpx.ReadTimeout("Reply lost after the commit", request=request)
             return response({"commit": {"sha": self.file_commit}, "content": {"sha": blob_sha(self.content)}})
         if method == "GET" and path == f"/git/commits/{self.head}":
             return response({"tree": {"sha": "a" * 40}})
@@ -255,6 +263,7 @@ def test_divergence_requires_confirmation_and_backup_is_restorable(devices):
         create(client, "LOCAL/USDT")
         for request in (lambda: client.post(API + "pull"), lambda: client.post(API + "push")):
             assert request().status_code == 409
+        assert store.queue().status == "conflict"
         assert symbols(client) == ["BASE/USDT", "LOCAL/USDT"]
         assert remote.content == uploaded
         assert checked(client.get(API + "status"))["error"]
@@ -419,3 +428,131 @@ def test_background_sync_pushes_a_committed_change_after_startup_pull(devices):
             sleep(0.1)
         assert remote.content is not None
         assert checked(client.get(API + "status"))["last_push"]
+
+
+def test_outbox_survives_restart_and_retries_offline_with_backoff(devices, monkeypatch):
+    remote, device = devices
+    clock = [1000]
+    monkeypatch.setattr(github_sync_store, "time", lambda: clock[0])
+    with device("phone") as (client, path):
+        configure(client, enabled=True)
+        remote.timeout = True
+        create(client, "OFFLINE/USDT")
+        store = SyncStore(path)
+        assert store.queue().status == "pending"
+        assert client.post(API + "push").status_code == 502
+        failed = store.queue()
+        assert (failed.attempts, failed.retry_at) == (1, 1005)
+
+    monkeypatch.setattr(github_sync, "QUEUE_POLL_SECONDS", 0.05)
+    with device("phone") as (client, path):
+        store = SyncStore(path)
+        assert store.queue() == failed
+        sleep(0.15)
+        assert store.queue() == failed
+        clock[0] = 1005
+        deadline = monotonic() + 3
+        while store.queue().attempts < 2 and monotonic() < deadline:
+            sleep(0.025)
+        deadline = monotonic() + 3
+        while store.queue().status == "in_progress" and monotonic() < deadline:
+            sleep(0.025)
+        assert (store.queue().status, store.queue().attempts, store.queue().retry_at) == ("pending", 2, 1015)
+        remote.timeout = False
+        clock[0] = 1015
+        deadline = monotonic() + 3
+        while store.queue().status != "completed" and monotonic() < deadline:
+            sleep(0.025)
+        assert store.queue().status == "completed"
+        sleep(0.15)
+        assert len([call for call in remote.calls if call[0] == "PUT"]) == 1
+        assert symbols(client) == ["OFFLINE/USDT"]
+
+
+@pytest.mark.parametrize("newer_edit", [False, True])
+def test_lost_push_acknowledgement_reconciles_without_a_duplicate(devices, newer_edit):
+    remote, device = devices
+    with device("phone") as (client, path):
+        configure(client)
+        create(client, "BASE/USDT")
+        checked(client.post(API + "push"))
+        create(client, "AMBIGUOUS/USDT")
+        remote.commit_then_timeout = True
+        assert client.post(API + "push").status_code == 502
+        store = SyncStore(path)
+        assert store.queue().upload_blob == blob_sha(remote.content)
+        if newer_edit:
+            create(client, "NEWER/USDT")
+        pending = store.queue()
+
+    with device("phone") as (client, path):
+        store = SyncStore(path)
+        assert store.queue() == pending
+        assert checked(client.post(API + "push"))["changed"] == newer_edit
+        assert store.queue().status == "completed"
+        assert len([call for call in remote.calls if call[0] == "PUT"]) == 2 + newer_edit
+        assert store.describe(remote.content) == store.version()
+        with store._incoming(remote.content) as (uri, _, _), closing(sqlite3.connect(uri, uri=True)) as db:
+            objects = {name for (name,) in db.execute("SELECT name FROM sqlite_master")}
+            assert "github_sync_queue" not in objects and "settings" not in objects
+            assert not any(name.startswith(github_sync_store.QUEUE_TRIGGER_PREFIX) for name in objects)
+
+
+def test_new_local_edit_fences_stale_upload(devices):
+    remote, device = devices
+    with device("phone") as (client, path):
+        configure(client)
+        choice = create(client, "BASE/USDT")
+        checked(client.post(API + "push"))
+        old = remote.content
+        changed = checked(client.patch(f"{TRADES}/{choice['id']}", json={
+            "symbol": "PENDING/USDT", "updatedAt": choice["updatedAt"],
+        }))
+
+        def local_write():
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("UPDATE journal_trades SET symbol = 'NEWER/USDT' WHERE id = ?", (changed["id"],))
+
+        remote.on_contents = local_write
+        assert checked(client.post(API + "push"))["changed"] is False
+        assert remote.content == old
+        assert SyncStore(path).queue().status == "pending"
+        remote.on_contents = None
+        checked(client.post(API + "push"))
+        assert symbols(client) == ["NEWER/USDT"]
+        assert SyncStore(path).describe(remote.content) == SyncStore(path).version()
+
+
+def test_remote_rollback_and_restored_local_data_are_not_auto_uploaded(devices, monkeypatch):
+    remote, device = devices
+    with device("phone") as (client, path):
+        configure(client)
+        create(client, "BASE/USDT")
+        checked(client.post(API + "push"))
+        older = remote.head, remote.file_commit, remote.content
+        create(client, "NEWER/USDT")
+        checked(client.post(API + "push"))
+        newer = remote.head, remote.file_commit, remote.content
+        remote.head, remote.file_commit, remote.content = older
+        assert client.post(API + "pull").status_code == 409
+        assert symbols(client) == ["BASE/USDT", "NEWER/USDT"]
+        assert SyncStore(path).queue().status == "conflict"
+        remote.head, remote.file_commit, remote.content = newer
+
+    with device("other") as (client, _):
+        configure(client, TOKEN_B)
+        checked(client.post(API + "pull"))
+        create(client, "THIRD/USDT")
+        checked(client.post(API + "push"))
+    other_version = remote.content
+
+    monkeypatch.setattr(github_sync, "QUEUE_POLL_SECONDS", 0.05)
+    with device("phone") as (client, path):
+        checked(client.post(API + "pull"))
+        configure(client, enabled=True)
+        store = SyncStore(path)
+        checked(client.post(API + "restore", json={"backup": store.backups()[0]}))
+        sleep(0.15)
+        assert store.queue().status == "conflict"
+        assert symbols(client) == ["BASE/USDT", "NEWER/USDT"]
+        assert remote.content == other_version

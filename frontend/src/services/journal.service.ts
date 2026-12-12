@@ -92,7 +92,7 @@ export async function importJournalExcel(
     '/import',
     formData,
   )
-
+  if (response.data?.success !== true) throw new Error('ذخیره فایل در ژورنال تأیید نشد.')
   return response.data
 }
 
@@ -108,13 +108,22 @@ export async function getJournalTrades(
   return response.data
 }
 
-export async function saveJournalTrade(entry: JournalEntry, previous?: TradeRevision): Promise<JournalTradeDto> {
+export function saveJournalTrade(entry: JournalEntry): Promise<JournalTradeDto>
+export function saveJournalTrade(entry: Partial<JournalEntry>, previous: TradeRevision): Promise<JournalTradeDto>
+export async function saveJournalTrade(entry: Partial<JournalEntry>, previous?: TradeRevision): Promise<JournalTradeDto> {
   const response = previous
     ? await journalApi.patch<JournalTradeDto>('/trades/' + previous.id, { ...entry, updatedAt: previous.updatedAt })
     : await journalApi.post<JournalTradeDto>('/trades', entry)
-  return response.data
+  const saved = response.data
+  if (!Number.isInteger(saved?.id) || saved.id <= 0 || typeof saved.updatedAt !== 'string' || !saved.updatedAt) {
+    throw new Error('ذخیره معامله تأیید نشد.')
+  }
+  return saved
 }
 
 export async function deleteJournalTrades(trades: TradeRevision[]): Promise<void> {
-  await journalApi.delete('/trades', { data: trades.map(({ id, updatedAt }) => ({ id, updatedAt })) })
+  const response = await journalApi.delete<{ deleted: number }>('/trades', {
+    data: trades.map(({ id, updatedAt }) => ({ id, updatedAt })),
+  })
+  if (response.data?.deleted !== trades.length) throw new Error('حذف معاملات تأیید نشد.')
 }

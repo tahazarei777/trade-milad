@@ -14,6 +14,12 @@ export interface GitHubStatus {
   settings: GitHubSettings
   token_configured: boolean
   backups: string[]
+  queue: {
+    status: 'idle' | 'pending' | 'in_progress' | 'completed' | 'conflict'
+    revision: number
+    attempts: number
+    retry_at: string | null
+  }
 }
 
 interface SyncResult {

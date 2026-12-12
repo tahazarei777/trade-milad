@@ -296,7 +296,7 @@ import { ChevronDown, ChevronLeft, Download, Eye, Pencil, Search, Trash2 } from 
 import axios from 'axios'
 import { useToast } from '../composables/useToast.ts'
 import { downloadFile } from '../services/download-file'
-import { deleteJournalTrades, getJournalTrades, saveJournalTrade, type JournalTradeDto } from '../services/journal.service'
+import { deleteJournalTrades, getJournalTrades, importJournalExcel, saveJournalTrade, type JournalEntry, type JournalTradeDto } from '../services/journal.service'
 import { pullGitHub, pushGitHub, pushGitHubOnExit } from '../services/github-sync.service'
 
 const { show } = useToast()
@@ -540,16 +540,18 @@ async function saveTrade() {
   if (saving.value || syncing.value || pendingImages.value) return
   saving.value = true
   const previous = originalTrade
-  const data = {
+  const data: JournalEntry = {
     ...form,
     entryPrice: Number(form.entryPrice), quantity: Number(form.quantity), leverage: Number(form.leverage),
     stopLoss: Number(form.stopLoss), takeProfit: Number(form.takeProfit),
     exitPrice: Number(form.exitPrice), fees: Number(form.fees),
-    entryImage: form.entryImage === previous?.entryImage ? undefined : form.entryImage,
-    exitImage: form.exitImage === previous?.exitImage ? undefined : form.exitImage,
   }
   try {
-    const saved = mapBackendTrade(await saveJournalTrade(data, previous))
+    const saved = mapBackendTrade(await (previous
+      ? saveJournalTrade(Object.fromEntries(
+          Object.entries(data).filter(([key, value]) => value !== previous[key as keyof JournalEntry]),
+        ), previous)
+      : saveJournalTrade(data)))
     journalChanged = true
     tradeRequest?.abort()
     trades.value = trades.value.filter(trade => trade.id !== saved.id).concat(saved)
@@ -623,7 +625,7 @@ function getApiErrorMessage(error: unknown, fallback = 'خطایی هنگام و
     if (typeof d?.message === 'string') return d.message
     if (Array.isArray(d?.detail)) return d.detail.map((i: { msg?: string }) => i.msg).filter(Boolean).join('، ')
   }
-  return fallback
+  return error instanceof Error && !axios.isAxiosError(error) ? error.message : fallback
 }
 
 async function selectExcel(event: Event) {
@@ -637,14 +639,10 @@ async function selectExcel(event: Event) {
     return
   }
   excelLoading.value = true
-  const fd = new FormData()
-  fd.append('file', file)
   try {
-    const r = await axios.post('/api/journal/import', fd)
-    const msg = r.data?.message || r.data?.detail || ''
-    if (String(msg).includes('قبلاً')) { show(String(msg), 'error'); return }
+    const imported = await importJournalExcel(file)
     journalChanged = true
-    show(String(msg || 'فایل با موفقیت وارد شد.'), 'success')
+    show(imported.message, 'success')
     await fetchTrades()
   } catch (e) {
     show(getApiErrorMessage(e), 'error')
