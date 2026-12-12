@@ -57,7 +57,7 @@ def test_affinity_change_that_would_rewrite_values_is_rejected(tmp_path):
     with closing(sqlite3.connect(local_path)) as local:
         local.execute("CREATE TABLE journal_trades (id INTEGER PRIMARY KEY, trade_number INTEGER)")
         local.execute("ATTACH DATABASE ? AS incoming", (str(incoming_path),))
-        with closing(sqlite3.connect(incoming_path)) as incoming:
+        with closing(sqlite3.connect(incoming_path)) as incoming, incoming:
             incoming.execute(
                 "CREATE TABLE journal_trades (id INTEGER PRIMARY KEY, trade_number TEXT)"
             )
