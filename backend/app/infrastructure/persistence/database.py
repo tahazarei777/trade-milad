@@ -1,9 +1,11 @@
 """SQLite lifecycle and the Piccolo migration entry point."""
 import asyncio
 from contextlib import closing
+import json
 import os
 import sqlite3
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from piccolo.columns import Serial
@@ -13,6 +15,18 @@ from .models import TABLES
 
 QUEUE_TABLE = "github_sync_queue"
 QUEUE_TRIGGER_PREFIX = "trademilad_queue_"
+
+
+def decode_json(value):
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def decode_datetime(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 def data_directory() -> Path:
