@@ -2,7 +2,7 @@
 # ==========================================
 # Python / FastAPI - Backend
 # ==========================================
-/Build-Trade*
+Build-Trade*
 release
 # Virtual environments
 .venv/
