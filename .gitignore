@@ -4,6 +4,7 @@
 # ==========================================
 Build-Trade*
 release
+
 # Virtual environments
 .venv/
 venv/
