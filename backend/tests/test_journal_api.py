@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from openpyxl import Workbook
 import pytest
 
-from app.infrastructure.persistence.database import DB, _migrate_database
+from app.infrastructure.persistence.database import DB, initialize_database
 from app.infrastructure.persistence.models import DrawingToolSetting, JournalImportBatch, JournalTrade
 from app.main import app
 from app.presentation.api.journal import FIELD_SPECS, JOURNAL_SHEET_NAME
@@ -62,7 +62,9 @@ def test_unversioned_database_keeps_images_legacy_fields_and_settings(tmp_path, 
         original = db.execute("SELECT * FROM journal_trades").fetchall()
     with TestClient(app) as client:
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (1,)
+            # Piccolo now owns migration history; legacy user_version is left untouched.
+            assert db.execute("PRAGMA user_version").fetchone() == (0,)
+            assert db.execute("SELECT name FROM migration WHERE app_name = 'trade_persistence'").fetchone() == ("20261212T120000",)
             assert db.execute("SELECT * FROM journal_trades").fetchall() == original
             assert db.execute("SELECT value FROM settings WHERE key = 'local_preference'").fetchone() == ('"kept"',)
             assert db.execute(
@@ -85,31 +87,53 @@ def test_unversioned_database_keeps_images_legacy_fields_and_settings(tmp_path, 
             assert db.execute("SELECT import_batch_id, source_row_number FROM journal_trades").fetchone() == (7, 8)
 
 
-def test_incomplete_database_migration_rolls_back(tmp_path):
+@pytest.mark.asyncio
+async def test_incomplete_database_migration_rolls_back(tmp_path, monkeypatch):
     path = tmp_path / "trade.sqlite3"
+    monkeypatch.setattr(DB, "path", str(path))
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("CREATE TABLE journal_trades (id INTEGER PRIMARY KEY, legacy_value TEXT)")
         db.execute("INSERT INTO journal_trades VALUES (42, 'preserve me')")
+
     with pytest.raises(RuntimeError, match="Incompatible SQLite schema"):
-        _migrate_database(path)
+        await initialize_database()
+
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (0,)
         assert db.execute("SELECT * FROM journal_trades").fetchall() == [(42, "preserve me")]
-        assert db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall() == [("journal_trades",)]
+        # Piccolo creates its recorder table before an app migration, but the
+        # failed app migration must not be recorded as completed.
+        assert db.execute(
+            "SELECT name FROM migration WHERE app_name = 'trade_persistence'"
+        ).fetchall() == []
+        app_tables = {
+            row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        assert app_tables == {"journal_trades", "migration"}
 
 
-def test_migration_refuses_to_reinitialize_corrupt_or_newer_database(tmp_path):
-    path = tmp_path / "trade.sqlite3"
+@pytest.mark.asyncio
+async def test_piccolo_migration_preserves_corrupt_file_and_does_not_use_user_version(tmp_path, monkeypatch):
+    path = tmp_path / "corrupt.sqlite3"
     broken = b"unrecognized content which must survive a failed launch"
     path.write_bytes(broken)
+    monkeypatch.setattr(DB, "path", str(path))
+
     with pytest.raises(sqlite3.DatabaseError):
-        _migrate_database(path)
+        await initialize_database()
     assert path.read_bytes() == broken
 
     future = tmp_path / "future.sqlite3"
     with closing(sqlite3.connect(future)) as db, db:
         db.execute("PRAGMA user_version = 999")
-    with pytest.raises(RuntimeError, match="Unsupported SQLite schema version"):
-        _migrate_database(future)
+    monkeypatch.setattr(DB, "path", str(future))
+
+    await initialize_database()
+
     with closing(sqlite3.connect(future)) as db:
         assert db.execute("PRAGMA user_version").fetchone() == (999,)
+        assert db.execute(
+            "SELECT name FROM migration WHERE app_name = 'trade_persistence'"
+        ).fetchone() == ("20261212T120000",)
