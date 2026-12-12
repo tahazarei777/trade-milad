@@ -1,5 +1,6 @@
 """Bootstrap the current SQLite schema without removing legacy data."""
 from piccolo.apps.migrations.auto.migration_manager import MigrationManager
+from piccolo.columns import Serial
 from piccolo.querystring import QueryString
 
 from app.infrastructure.persistence.database import DB, QUEUE_TABLE, QUEUE_TRIGGER_PREFIX
@@ -107,6 +108,35 @@ async def _apply_schema() -> None:
                 END
                 '''
             )
+
+
+    # Validate within the migration transaction. A failure rolls back the
+    # bootstrap and prevents Piccolo from recording this migration as complete.
+    for table in TABLES:
+        table_name = table._meta.tablename
+        rows = await DB.run_querystring(
+            QueryString(f'PRAGMA table_info("{table_name}")')
+        )
+        columns = {row["name"]: row for row in rows}
+        for column in table._meta.columns:
+            field = column._meta.db_column_name
+            actual = columns.get(field)
+            if actual is None or bool(actual["pk"]) != column._meta.primary_key:
+                raise RuntimeError(
+                    f"Incompatible SQLite schema for {table_name}.{field}."
+                )
+        if isinstance(table._meta.primary_key, Serial):
+            primary_key = columns.get("id")
+            if primary_key is None or primary_key["type"].upper() != "INTEGER":
+                raise RuntimeError(
+                    f"Incompatible SQLite primary key for {table_name}."
+                )
+
+    queue_state = await DB.run_querystring(
+        QueryString('SELECT 1 FROM github_sync_queue WHERE id = 1')
+    )
+    if not queue_state:
+        raise RuntimeError("The SQLite sync queue is missing its state.")
 
 
 async def forwards():
