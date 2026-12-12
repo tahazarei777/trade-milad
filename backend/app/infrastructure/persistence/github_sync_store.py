@@ -425,6 +425,15 @@ class SyncStore:
                         "The snapshot could not be restored without changing its data.",
                         422,
                     )
+                # The remote digest includes its historical declared schema.
+                # After copying rows into the local schema, store the destination
+                # digest so future pulls don't mistake schema normalization for
+                # an unsynced local data edit.
+                if "synced_digest" in settings:
+                    settings = {
+                        **settings,
+                        "synced_digest": _version(db, tables).digest,
+                    }
                 self._save(db, settings)
                 db.execute("""
                     UPDATE github_sync_queue
