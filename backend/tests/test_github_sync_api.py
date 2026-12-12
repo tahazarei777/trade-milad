@@ -314,6 +314,124 @@ def test_restore_backup_recovers_previous_rows_and_preserves_settings_from_incom
 
 
 @pytest.mark.parametrize(("invalid_format", "status"), [("text", 422), ("schema", 422), ("sha", 502)])
+
+def test_legacy_django_snapshot_restores_by_column_name_without_losing_journal_data(devices):
+    remote, device = devices
+    image = b"\x89PNG\r\n\x1a\nlegacy-journal-image"
+    data_url = "data:image/png;base64," + base64.b64encode(image).decode()
+
+    with device("laptop") as (client, path):
+        configure(client)
+        create(
+            client,
+            "REMOTE/USDT",
+            entryImage=data_url,
+            entrySetup="legacy setup description",
+            mistake="legacy lesson retained",
+        )
+        store = SyncStore(path)
+        payload, _ = store.snapshot(TOKEN_A)
+        legacy_path = path.parent / "legacy-django-snapshot.sqlite3"
+        legacy_path.write_bytes(payload)
+
+        # Emulate an older Django snapshot: legacy migration metadata plus
+        # a journal table with the same fields in a different physical order
+        # and a semantically equivalent CHAR declaration.
+        with closing(sqlite3.connect(legacy_path)) as db, db:
+            info = db.execute("PRAGMA table_info('journal_trades')").fetchall()
+            definitions = []
+            names = []
+            for row in reversed(info):
+                name, declared_type, not_null, _default, primary_key = row[1:]
+                names.append(name)
+                sql_type = "CHAR(64)" if name == "symbol" else (declared_type or "BLOB")
+                definition = f'"{name}" {sql_type}'
+                if primary_key:
+                    definition += " PRIMARY KEY"
+                elif not_null:
+                    definition += " NOT NULL"
+                definitions.append(definition)
+
+            db.execute(
+                "CREATE TABLE journal_trades_legacy ("
+                + ", ".join(definitions)
+                + ")"
+            )
+            fields = ", ".join(f'"{name}"' for name in names)
+            db.execute(
+                f"INSERT INTO journal_trades_legacy ({fields}) "
+                f"SELECT {fields} FROM journal_trades"
+            )
+            db.execute("DROP TABLE journal_trades")
+            db.execute(
+                "ALTER TABLE journal_trades_legacy RENAME TO journal_trades"
+            )
+            db.execute(
+                "CREATE TABLE django_migrations "
+                "(id INTEGER PRIMARY KEY, app TEXT NOT NULL, name TEXT NOT NULL)"
+            )
+            db.execute(
+                "INSERT INTO django_migrations (app, name) VALUES (?, ?)",
+                ("trade_persistence", "0005_journalimportbatch_journaltrade"),
+            )
+
+        remote.write(legacy_path.read_bytes())
+
+        # A current snapshot must exclude all device-local migration metadata.
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute(
+                "CREATE TABLE django_migrations "
+                "(id INTEGER PRIMARY KEY, app TEXT NOT NULL, name TEXT NOT NULL)"
+            )
+            db.execute(
+                "INSERT INTO django_migrations (app, name) VALUES (?, ?)",
+                ("trade_persistence", "0005_journalimportbatch_journaltrade"),
+            )
+        current_snapshot, _ = store.snapshot(TOKEN_A)
+        with store._incoming(current_snapshot) as (uri, _, _), closing(
+            sqlite3.connect(uri, uri=True)
+        ) as snapshot_db:
+            local_names = {
+                row[0]
+                for row in snapshot_db.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            assert "settings" not in local_names
+            assert "github_sync_queue" not in local_names
+            assert "migration" not in local_names
+            assert "django_migrations" not in local_names
+
+    with device("phone") as (client, path):
+        configure(client, TOKEN_B)
+        create(client, "LOCAL/USDT")
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute(
+                "CREATE TABLE django_migrations "
+                "(id INTEGER PRIMARY KEY, app TEXT NOT NULL, name TEXT NOT NULL)"
+            )
+            db.execute(
+                "INSERT INTO django_migrations (app, name) VALUES (?, ?)",
+                ("local_device", "keep-local-migration-history"),
+            )
+
+        pulled = client.post(API + "pull", json={"overwrite_local": True})
+        assert pulled.status_code == 200, pulled.text
+        assert pulled.json()["changed"] is True
+        assert symbols(client) == ["REMOTE/USDT"]
+
+        trades = checked(client.get(TRADES))["trades"]
+        assert trades[0]["entrySetup"] == "legacy setup description"
+        assert trades[0]["mistake"] == "legacy lesson retained"
+        assert client.get(trades[0]["entryImage"]).content == image
+
+        with closing(sqlite3.connect(path)) as db:
+            marker = db.execute(
+                "SELECT app, name FROM django_migrations"
+            ).fetchone()
+        assert marker == ("local_device", "keep-local-migration-history")
+
+
 def test_bad_remote_snapshot_does_not_replace_local_db(devices, invalid_format, status):
     remote, device = devices
     with device("laptop") as (client, path):
