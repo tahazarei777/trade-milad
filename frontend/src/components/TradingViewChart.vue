@@ -13,6 +13,13 @@
         :style="selectionBoxStyle"
         aria-hidden="true"
     ></div>
+    <div
+        v-if="countdownEnabled && countdownText"
+        class="candle-countdown"
+        role="timer"
+        aria-live="off"
+        :aria-label="`زمان باقی‌مانده تا بسته‌شدن کندل: ${countdownText}`"
+    >{{ countdownText }}</div>
   </div>
 </template>
 
@@ -57,9 +64,56 @@ interface Props {
   historyLoading: boolean
   historyExhausted: boolean
   appearance: ChartAppearanceSettings
+  timeframe: string
+  countdownEnabled: boolean
 }
 
 const props = defineProps<Props>()
+
+const countdownNow = ref(Date.now())
+let countdownTimer: number | undefined
+
+function candleCloseTimeMs(candle: Candle): number | null {
+  const match = /^(\\d+)([mhdwMDW])$/.exec(props.timeframe)
+  if (!match) return null
+
+  const amount = Number(match[1])
+  if (!Number.isSafeInteger(amount) || amount <= 0) return null
+
+  const openTimeMs = candleTime(candle) * 1000
+  const unit = match[2]
+  if (unit === 'M') {
+    const open = new Date(openTimeMs)
+    return Date.UTC(open.getUTCFullYear(), open.getUTCMonth() + amount, open.getUTCDate(),
+      open.getUTCHours(), open.getUTCMinutes(), open.getUTCSeconds())
+  }
+
+  const secondsPerUnit: Record<string, number> = {
+    m: 60, h: 3600, d: 86400, D: 86400, w: 604800, W: 604800,
+  }
+  const seconds = secondsPerUnit[unit]
+  return seconds ? openTimeMs + amount * seconds * 1000 : null
+}
+
+const countdownText = computed(() => {
+  void props.candleRevision
+  const last = props.candles[props.candles.length - 1]
+  if (!last) return ''
+
+  const closeAt = candleCloseTimeMs(last)
+  if (closeAt === null) return ''
+
+  const remainingSeconds = Math.max(0, Math.ceil((closeAt - countdownNow.value) / 1000))
+  const days = Math.floor(remainingSeconds / 86400)
+  const hours = Math.floor((remainingSeconds % 86400) / 3600)
+  const minutes = Math.floor((remainingSeconds % 3600) / 60)
+  const seconds = remainingSeconds % 60
+  const pad = (value: number) => String(value).padStart(2, '0')
+
+  if (days > 0) return `${days}d ${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+  if (hours > 0) return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+  return `${pad(minutes)}:${pad(seconds)}`
+})
 
 const chartCtx = useChartContextStore()
 
@@ -678,9 +732,16 @@ watch(
 
 watch(() => props.livePrice, () => updateLivePriceLine(), {flush: 'sync'})
 
-onMounted(() => initializeChart())
+onMounted(() => {
+  countdownNow.value = Date.now()
+  countdownTimer = window.setInterval(() => {
+    countdownNow.value = Date.now()
+  }, 1000)
+  initializeChart()
+})
 
 onBeforeUnmount(() => {
+  window.clearInterval(countdownTimer)
   chartCtx.clear()
 
   chartEl.value?.removeEventListener('pointerdown', onRegionPointerDown)
@@ -726,6 +787,22 @@ onBeforeUnmount(() => {
   height: 100%;
   min-height: 0;
   overflow: hidden;
+}
+
+.candle-countdown {
+  position: absolute;
+  z-index: 5;
+  top: 30px;
+  right: 5px;
+  padding: 3px 6px;
+  border: 1px solid var(--tv-border-color);
+  border-radius: 3px;
+  background: var(--tv-surface);
+  color: var(--tv-text-primary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  pointer-events: none;
 }
 
 .region-selection {
