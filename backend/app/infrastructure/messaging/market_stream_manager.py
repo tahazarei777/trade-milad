@@ -106,6 +106,8 @@ class MarketStream:
     task: asyncio.Task | None = None
     status: MarketStreamStatus | None = None
     last_reconciled_open_time: datetime | None = None
+    reconciliation_in_flight: set[datetime] = field(default_factory=set)
+    reconciliation_tasks: set[asyncio.Task] = field(default_factory=set)
 
     def publish(self, event: MarketEvent) -> None:
         for subscriber in self.subscribers:
@@ -215,9 +217,9 @@ class MarketStreamManager:
                         stream.set_status(event)
                     else:
                         stream.set_status(MarketStreamStatus.CONNECTED)
-                        if isinstance(event, Candle) and event.is_closed:
-                            event = await self._reconcile_closed_candle(stream, event)
                         stream.publish(event)
+                        if isinstance(event, Candle) and event.is_closed:
+                            self._schedule_closed_candle_reconciliation(stream, event)
 
             except asyncio.CancelledError:
                 raise
@@ -234,6 +236,39 @@ class MarketStreamManager:
 
         logger.info("Market stream stopped: %s", key)
 
+
+    def _schedule_closed_candle_reconciliation(
+        self,
+        stream: MarketStream,
+        candle: Candle,
+    ) -> None:
+        if self.rest_adapter is None:
+            return
+        if stream.last_reconciled_open_time == candle.open_time:
+            return
+        if candle.open_time in stream.reconciliation_in_flight:
+            return
+
+        stream.reconciliation_in_flight.add(candle.open_time)
+        task = asyncio.create_task(
+            self._reconcile_and_publish(stream, candle),
+            name=f"lbank-volume-reconcile-{stream.symbol}-{stream.timeframe.value}",
+        )
+        stream.reconciliation_tasks.add(task)
+        task.add_done_callback(stream.reconciliation_tasks.discard)
+
+    async def _reconcile_and_publish(
+        self,
+        stream: MarketStream,
+        candle: Candle,
+    ) -> None:
+        try:
+            reconciled = await self._reconcile_closed_candle(stream, candle)
+            if reconciled.volume != candle.volume:
+                # A same-timestamp correction replaces the candle in the frontend.
+                stream.publish(reconciled)
+        finally:
+            stream.reconciliation_in_flight.discard(candle.open_time)
 
     async def _reconcile_closed_candle(
         self,
@@ -325,6 +360,7 @@ class MarketStreamManager:
     ) -> None:
         subscriber.close()
         task: asyncio.Task | None = None
+        reconciliation_tasks: list[asyncio.Task] = []
 
         async with self._lock:
             stream = self._streams.get(key)
@@ -334,15 +370,22 @@ class MarketStreamManager:
             if not stream.subscribers:
                 self._streams.pop(key, None)
                 task = stream.task
+                reconciliation_tasks = list(stream.reconciliation_tasks)
                 logger.info(
                     "Removed unused market stream: %s %s",
                     stream.symbol,
                     stream.timeframe.value,
                 )
 
+        for reconciliation_task in reconciliation_tasks:
+            if not reconciliation_task.done():
+                reconciliation_task.cancel()
         if task is not None and not task.done():
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        await asyncio.gather(
+            *(reconciliation_tasks + ([task] if task is not None else [])),
+            return_exceptions=True,
+        )
 
     async def close(self) -> None:
         self._closing = True
@@ -354,6 +397,10 @@ class MarketStreamManager:
         for stream in streams:
             for subscriber in tuple(stream.subscribers):
                 subscriber.close()
+            for reconciliation_task in tuple(stream.reconciliation_tasks):
+                if not reconciliation_task.done():
+                    reconciliation_task.cancel()
+                    tasks.append(reconciliation_task)
             if stream.task is not None and not stream.task.done():
                 stream.task.cancel()
                 tasks.append(stream.task)
