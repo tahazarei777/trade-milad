@@ -33,6 +33,7 @@
                         :candle-revision="replaying ? 0 : market.candleRevision"
                         :live-price="!replaying && isDisplayedMarket ? market.livePrice?.price ?? null : null"
                         :history-loading="market.historyLoading" :history-exhausted="market.historyExhausted"
+                        :timeframe="interval" :countdown-enabled="!replaying && isDisplayedMarket"
                         :volume="volume" :chart-style="chartStyle" :free-pan="freePan" :appearance="appearance"
                         @inspect="hoverTime = $event" @near-history-start="loadOlderCandles"
                         @region-zoom="freePan = true"/>

@@ -57,9 +57,60 @@ interface Props {
   historyLoading: boolean
   historyExhausted: boolean
   appearance: ChartAppearanceSettings
+  timeframe: string
+  countdownEnabled: boolean
 }
 
 const props = defineProps<Props>()
+
+const countdownNow = ref(Date.now())
+let countdownTimer: number | undefined
+
+function candleCloseTimeMs(candle: Candle): number | null {
+  const match = /^(\d+)([mhdwMDWy])$/.exec(props.timeframe)
+  if (!match) return null
+
+  const amount = Number(match[1])
+  if (!Number.isSafeInteger(amount) || amount <= 0) return null
+
+  const openTimeMs = candleTime(candle) * 1000
+  const unit = match[2]
+
+  // Backend calendar candles are aligned to Asia/Shanghai midnight.
+  const calendarOffsetMs = 8 * 60 * 60 * 1000
+  if (unit === 'M' || unit === 'y') {
+    const calendarOpen = new Date(openTimeMs + calendarOffsetMs)
+    const closeYear = calendarOpen.getUTCFullYear() + (unit === 'y' ? amount : 0)
+    const closeMonth = unit === 'M' ? calendarOpen.getUTCMonth() + amount : 0
+    return Date.UTC(closeYear, closeMonth, 1) - calendarOffsetMs
+  }
+
+  const secondsPerUnit: Record<string, number> = {
+    m: 60, h: 3600, d: 86400, D: 86400, w: 604800, W: 604800,
+  }
+  const seconds = secondsPerUnit[unit]
+  return seconds ? openTimeMs + amount * seconds * 1000 : null
+}
+
+const countdownText = computed(() => {
+  void props.candleRevision
+  const last = props.candles[props.candles.length - 1]
+  if (!last) return ''
+
+  const closeAt = candleCloseTimeMs(last)
+  if (closeAt === null) return ''
+
+  const remainingSeconds = Math.max(0, Math.ceil((closeAt - countdownNow.value) / 1000))
+  const days = Math.floor(remainingSeconds / 86400)
+  const hours = Math.floor((remainingSeconds % 86400) / 3600)
+  const minutes = Math.floor((remainingSeconds % 3600) / 60)
+  const seconds = remainingSeconds % 60
+  const pad = (value: number) => String(value).padStart(2, '0')
+
+  if (days > 0) return `${days}d ${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+  if (hours > 0) return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+  return `${pad(minutes)}:${pad(seconds)}`
+})
 
 const chartCtx = useChartContextStore()
 
@@ -258,7 +309,8 @@ function updateLivePriceLine(): void {
     axisLabelVisible: true,
     axisLabelColor: labelColor,
     axisLabelTextColor: '#FFFFFF',
-    title: '',
+    // Show the candle countdown in the same right-axis label as the live price.
+    title: props.countdownEnabled ? countdownText.value : '',
   }
 
   if (!livePriceLine) livePriceLine = series.createPriceLine(options)
@@ -677,10 +729,18 @@ watch(
 )
 
 watch(() => props.livePrice, () => updateLivePriceLine(), {flush: 'sync'})
+watch(() => countdownText.value, () => updateLivePriceLine(), {flush: 'sync'})
 
-onMounted(() => initializeChart())
+onMounted(() => {
+  countdownNow.value = Date.now()
+  countdownTimer = window.setInterval(() => {
+    countdownNow.value = Date.now()
+  }, 1000)
+  initializeChart()
+})
 
 onBeforeUnmount(() => {
+  window.clearInterval(countdownTimer)
   chartCtx.clear()
 
   chartEl.value?.removeEventListener('pointerdown', onRegionPointerDown)
