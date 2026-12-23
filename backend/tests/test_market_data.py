@@ -209,6 +209,11 @@ def test_websocket_reports_and_recovers_from_exchange_disconnection(monkeypatch)
 
     monkeypatch.setattr(websocket_adapter.websockets, "connect", connect)
 
+    async def no_rest_reconciliation(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(LBankRestAdapter, "fetch_kline_page", no_rest_reconciliation)
+
     disconnected = Event()
 
     async def tracked_app(scope, receive, send):
