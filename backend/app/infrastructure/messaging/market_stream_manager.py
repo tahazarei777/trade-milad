@@ -4,12 +4,14 @@ import asyncio
 import logging
 from collections import deque
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 
 from app.domain.entities.candle import Candle
 from app.domain.entities.market_price import MarketPrice
 from app.domain.value_objects.timeframe import Timeframe
 from app.infrastructure.exchanges.lbank.mappers import normalize_symbol
+from app.infrastructure.exchanges.lbank.rest_adapter import LBankRestAdapter
 from app.infrastructure.exchanges.lbank.websocket_adapter import (
     LBankWebSocketAdapter,
     MarketEvent,
@@ -103,6 +105,9 @@ class MarketStream:
     subscribers: set[MarketSubscriber] = field(default_factory=set)
     task: asyncio.Task | None = None
     status: MarketStreamStatus | None = None
+    last_reconciled_open_time: datetime | None = None
+    reconciliation_in_flight: set[datetime] = field(default_factory=set)
+    reconciliation_tasks: set[asyncio.Task] = field(default_factory=set)
 
     def publish(self, event: MarketEvent) -> None:
         for subscriber in self.subscribers:
@@ -117,8 +122,13 @@ class MarketStream:
 class MarketStreamManager:
     """One upstream LBank socket per market/timeframe, shared by clients."""
 
-    def __init__(self, adapter: LBankWebSocketAdapter) -> None:
+    def __init__(
+        self,
+        adapter: LBankWebSocketAdapter,
+        rest_adapter: LBankRestAdapter | None = None,
+    ) -> None:
         self.adapter = adapter
+        self.rest_adapter = rest_adapter
         self._streams: dict[tuple[str, str], MarketStream] = {}
         self._lock = asyncio.Lock()
         self._closing = False
@@ -208,6 +218,8 @@ class MarketStreamManager:
                     else:
                         stream.set_status(MarketStreamStatus.CONNECTED)
                         stream.publish(event)
+                        if isinstance(event, Candle) and event.is_closed:
+                            self._schedule_closed_candle_reconciliation(stream, event)
 
             except asyncio.CancelledError:
                 raise
@@ -224,6 +236,123 @@ class MarketStreamManager:
 
         logger.info("Market stream stopped: %s", key)
 
+
+    def _schedule_closed_candle_reconciliation(
+        self,
+        stream: MarketStream,
+        candle: Candle,
+    ) -> None:
+        if self.rest_adapter is None:
+            return
+        if stream.last_reconciled_open_time == candle.open_time:
+            return
+        if candle.open_time in stream.reconciliation_in_flight:
+            return
+
+        stream.reconciliation_in_flight.add(candle.open_time)
+        task = asyncio.create_task(
+            self._reconcile_and_publish(stream, candle),
+            name=f"lbank-volume-reconcile-{stream.symbol}-{stream.timeframe.value}",
+        )
+        stream.reconciliation_tasks.add(task)
+        task.add_done_callback(stream.reconciliation_tasks.discard)
+
+    async def _reconcile_and_publish(
+        self,
+        stream: MarketStream,
+        candle: Candle,
+    ) -> None:
+        try:
+            reconciled = await self._reconcile_closed_candle(stream, candle)
+            if reconciled.volume != candle.volume:
+                # A same-timestamp correction replaces the candle in the frontend.
+                stream.publish(reconciled)
+        finally:
+            stream.reconciliation_in_flight.discard(candle.open_time)
+
+    async def _reconcile_closed_candle(
+        self,
+        stream: MarketStream,
+        candle: Candle,
+    ) -> Candle:
+        """Replace a closed WebSocket candle's volume with its matching REST value.
+
+        The shared stream manager performs at most one successful REST
+        reconciliation per candle, regardless of subscriber count. If REST
+        is unavailable or does not return the exact candle, the WebSocket
+        candle is preserved.
+        """
+        if self.rest_adapter is None:
+            return candle
+        if stream.last_reconciled_open_time == candle.open_time:
+            return candle
+
+        try:
+            rest_candles = await self.rest_adapter.fetch_kline_page(
+                symbol=stream.symbol,
+                timeframe=stream.timeframe,
+                anchor_time=candle.open_time,
+                size=10,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning(
+                "Could not reconcile closed candle volume from LBank REST: "
+                "%s %s %s",
+                stream.symbol,
+                stream.timeframe.value,
+                candle.open_time.isoformat(),
+                exc_info=True,
+            )
+            return candle
+
+        rest_candle = next(
+            (
+                item
+                for item in rest_candles
+                if item.open_time == candle.open_time
+            ),
+            None,
+        )
+        if rest_candle is None:
+            logger.warning(
+                "LBank REST did not return the closed candle for volume "
+                "reconciliation: %s %s %s",
+                stream.symbol,
+                stream.timeframe.value,
+                candle.open_time.isoformat(),
+            )
+            return candle
+
+        stream.last_reconciled_open_time = candle.open_time
+        if (
+            rest_candle.open != candle.open
+            or rest_candle.high != candle.high
+            or rest_candle.low != candle.low
+            or rest_candle.close != candle.close
+        ):
+            logger.warning(
+                "LBank REST/WebSocket OHLC differs for closed candle; "
+                "keeping WebSocket OHLC and replacing volume only: "
+                "%s %s %s",
+                stream.symbol,
+                stream.timeframe.value,
+                candle.open_time.isoformat(),
+            )
+
+        if rest_candle.volume != candle.volume:
+            logger.info(
+                "Reconciled LBank closed candle volume: %s %s %s "
+                "websocket=%s rest=%s",
+                stream.symbol,
+                stream.timeframe.value,
+                candle.open_time.isoformat(),
+                candle.volume,
+                rest_candle.volume,
+            )
+        return replace(candle, volume=rest_candle.volume)
+
     async def _unsubscribe(
         self,
         key: tuple[str, str],
@@ -231,6 +360,7 @@ class MarketStreamManager:
     ) -> None:
         subscriber.close()
         task: asyncio.Task | None = None
+        reconciliation_tasks: list[asyncio.Task] = []
 
         async with self._lock:
             stream = self._streams.get(key)
@@ -240,15 +370,22 @@ class MarketStreamManager:
             if not stream.subscribers:
                 self._streams.pop(key, None)
                 task = stream.task
+                reconciliation_tasks = list(stream.reconciliation_tasks)
                 logger.info(
                     "Removed unused market stream: %s %s",
                     stream.symbol,
                     stream.timeframe.value,
                 )
 
+        for reconciliation_task in reconciliation_tasks:
+            if not reconciliation_task.done():
+                reconciliation_task.cancel()
         if task is not None and not task.done():
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        await asyncio.gather(
+            *(reconciliation_tasks + ([task] if task is not None else [])),
+            return_exceptions=True,
+        )
 
     async def close(self) -> None:
         self._closing = True
@@ -260,6 +397,10 @@ class MarketStreamManager:
         for stream in streams:
             for subscriber in tuple(stream.subscribers):
                 subscriber.close()
+            for reconciliation_task in tuple(stream.reconciliation_tasks):
+                if not reconciliation_task.done():
+                    reconciliation_task.cancel()
+                    tasks.append(reconciliation_task)
             if stream.task is not None and not stream.task.done():
                 stream.task.cancel()
                 tasks.append(stream.task)

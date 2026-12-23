@@ -47,11 +47,11 @@ async def lifespan(app: FastAPI):
     await initialize_database()
     adapter = LBankWebSocketAdapter()
 
-    manager = MarketStreamManager(
-        adapter=adapter,
-    )
-
     async with LBankRestAdapter() as market_rest:
+        manager = MarketStreamManager(
+            adapter=adapter,
+            rest_adapter=market_rest,
+        )
         app.state.market_rest = market_rest
         app.state.market_stream_manager = manager
 
