@@ -151,14 +151,13 @@ async def test_live_closed_websocket_volume_matches_rest_kline() -> None:
     def capture_decode(raw_message):
         payload = original_decode(raw_message)
         if payload and payload.get("type") == "kbar":
-            data = payload.get("kbar")
-            if isinstance(data, dict):
-                try:
-                    raw_ws_by_time[datetime.fromisoformat(
-                        str(data["t"]).replace("Z", "+00:00")
-                    ).replace(tzinfo=timezone.utc)] = payload
-                except (KeyError, TypeError, ValueError):
-                    pass
+            try:
+                parsed_candle = websocket_message_to_candle(
+                    payload, symbol, timeframe
+                )
+                raw_ws_by_time[parsed_candle.open_time] = payload
+            except (KeyError, TypeError, ValueError):
+                pass
         return payload
 
     stream_adapter._decode = capture_decode
