@@ -74,7 +74,7 @@ const countdownNow = ref(Date.now())
 let countdownTimer: number | undefined
 
 function candleCloseTimeMs(candle: Candle): number | null {
-  const match = /^(\\d+)([mhdwMDW])$/.exec(props.timeframe)
+  const match = /^(\d+)([mhdwMDW])$/.exec(props.timeframe)
   if (!match) return null
 
   const amount = Number(match[1])
