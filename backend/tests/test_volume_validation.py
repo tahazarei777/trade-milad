@@ -135,10 +135,17 @@ async def test_live_historical_rest_volume_is_finite_and_non_negative() -> None:
 @pytest.mark.asyncio
 @pytestmark_integration
 async def test_live_closed_websocket_volume_matches_rest_kline() -> None:
-    """Wait for a WS candle to close, then compare it with LBank's REST kline."""
+    """Compare a closed WS candle with REST, allowing for REST publication lag.
+
+    LBank can publish the next WebSocket candle before the matching historical
+    REST kline has fully settled. Sample REST repeatedly and retain every
+    observation so a persistent mismatch is diagnosable rather than hidden by
+    simply widening the accepted tolerance.
+    """
     symbol = os.getenv("LBANK_VOLUME_SYMBOL", "BTC/USDT")
     timeframe = Timeframe.ONE_MINUTE
     tolerance = Decimal(os.getenv("LBANK_VOLUME_ABS_TOLERANCE", "0.00000001"))
+    recheck_delays = (0, 5, 10, 20)
     stream_adapter = LBankWebSocketAdapter(receive_timeout=45)
     stream = stream_adapter.stream_candles(symbol=symbol, timeframe=timeframe)
 
@@ -148,32 +155,53 @@ async def test_live_closed_websocket_volume_matches_rest_kline() -> None:
                 if not live_candle.is_closed:
                     continue
 
-                async with LBankRestAdapter() as rest_adapter:
-                    rest_candles = await rest_adapter.fetch_historical_candles(
-                        symbol=symbol,
-                        timeframe=timeframe,
-                        limit=1,
-                        start_time=live_candle.open_time,
-                        end_time=live_candle.open_time,
-                    )
+                observations: list[str] = []
+                previous_delay = 0
 
-                match = next(
-                    (item for item in rest_candles
-                     if item.open_time == live_candle.open_time),
-                    None,
+                for delay in recheck_delays:
+                    if delay > previous_delay:
+                        await asyncio.sleep(delay - previous_delay)
+                    previous_delay = delay
+
+                    checked_at = datetime.now(timezone.utc).isoformat()
+                    async with LBankRestAdapter() as rest_adapter:
+                        rest_candles = await rest_adapter.fetch_historical_candles(
+                            symbol=symbol,
+                            timeframe=timeframe,
+                            limit=1,
+                            start_time=live_candle.open_time,
+                            end_time=live_candle.open_time,
+                        )
+
+                    match = next(
+                        (
+                            item for item in rest_candles
+                            if item.open_time == live_candle.open_time
+                        ),
+                        None,
+                    )
+                    if match is None:
+                        observations.append(
+                            f"after={delay}s checked_at={checked_at}: REST candle missing"
+                        )
+                        continue
+
+                    difference = abs(live_candle.volume - match.volume)
+                    observations.append(
+                        f"after={delay}s checked_at={checked_at}: "
+                        f"ws={live_candle.volume}, rest={match.volume}, "
+                        f"abs_diff={difference}"
+                    )
+                    if difference <= tolerance:
+                        return
+
+                pytest.fail(
+                    f"WS/REST volume did not converge for {symbol} at "
+                    f"{live_candle.open_time.isoformat()}. "
+                    f"WS closed volume={live_candle.volume}; "
+                    f"tolerance={tolerance}. REST observations: "
+                    + " | ".join(observations)
                 )
-                assert match is not None, (
-                    f"Closed WS candle missing from REST for {symbol} at "
-                    f"{live_candle.open_time.isoformat()}"
-                )
-                difference = abs(live_candle.volume - match.volume)
-                assert difference <= tolerance, (
-                    f"WS/REST volume mismatch for {symbol} at "
-                    f"{live_candle.open_time.isoformat()}: "
-                    f"ws={live_candle.volume}, rest={match.volume}, "
-                    f"abs_diff={difference}, tolerance={tolerance}"
-                )
-                return
     finally:
         await stream.aclose()
 
