@@ -135,19 +135,33 @@ async def test_live_historical_rest_volume_is_finite_and_non_negative() -> None:
 @pytest.mark.asyncio
 @pytestmark_integration
 async def test_live_closed_websocket_volume_matches_rest_kline() -> None:
-    """Compare a closed WS candle with REST, allowing for REST publication lag.
-
-    LBank can publish the next WebSocket candle before the matching historical
-    REST kline has fully settled. Sample REST repeatedly and retain every
-    observation so a persistent mismatch is diagnosable rather than hidden by
-    simply widening the accepted tolerance.
-    """
+    """Capture raw WS/REST rows and compare after REST publication settles."""
     symbol = os.getenv("LBANK_VOLUME_SYMBOL", "BTC/USDT")
     timeframe = Timeframe.ONE_MINUTE
     tolerance = Decimal(os.getenv("LBANK_VOLUME_ABS_TOLERANCE", "0.00000001"))
     recheck_delays = (0, 5, 10, 20)
     stream_adapter = LBankWebSocketAdapter(receive_timeout=45)
     stream = stream_adapter.stream_candles(symbol=symbol, timeframe=timeframe)
+
+    # Capture the exact V2 kbar payload used by the adapter, without changing
+    # production parsing behavior.
+    raw_ws_by_time: dict[datetime, dict] = {}
+    original_decode = stream_adapter._decode
+
+    def capture_decode(raw_message):
+        payload = original_decode(raw_message)
+        if payload and payload.get("type") == "kbar":
+            data = payload.get("kbar")
+            if isinstance(data, dict):
+                try:
+                    raw_ws_by_time[datetime.fromisoformat(
+                        str(data["t"]).replace("Z", "+00:00")
+                    ).replace(tzinfo=timezone.utc)] = payload
+                except (KeyError, TypeError, ValueError):
+                    pass
+        return payload
+
+    stream_adapter._decode = capture_decode
 
     try:
         async with asyncio.timeout(180):
@@ -156,6 +170,7 @@ async def test_live_closed_websocket_volume_matches_rest_kline() -> None:
                     continue
 
                 observations: list[str] = []
+                raw_rest_row = None
                 previous_delay = 0
 
                 for delay in recheck_delays:
@@ -172,6 +187,12 @@ async def test_live_closed_websocket_volume_matches_rest_kline() -> None:
                             start_time=live_candle.open_time,
                             end_time=live_candle.open_time,
                         )
+                        raw_payload = await rest_adapter._request_kline_payload(
+                            symbol=symbol,
+                            timeframe=timeframe,
+                            anchor_time=live_candle.open_time,
+                            size=10,
+                        )
 
                     match = next(
                         (
@@ -180,6 +201,14 @@ async def test_live_closed_websocket_volume_matches_rest_kline() -> None:
                         ),
                         None,
                     )
+                    raw_rest_row = next(
+                        (
+                            row for row in raw_payload.get("data", [])
+                            if int(row[0]) == int(live_candle.open_time.timestamp())
+                        ),
+                        raw_rest_row,
+                    )
+
                     if match is None:
                         observations.append(
                             f"after={delay}s checked_at={checked_at}: REST candle missing"
@@ -195,10 +224,12 @@ async def test_live_closed_websocket_volume_matches_rest_kline() -> None:
                     if difference <= tolerance:
                         return
 
+                raw_ws = raw_ws_by_time.get(live_candle.open_time)
                 pytest.fail(
-                    f"WS/REST volume did not converge for {symbol} at "
+                    f"WS/REST volume mismatch for {symbol} at "
                     f"{live_candle.open_time.isoformat()}. "
-                    f"WS closed volume={live_candle.volume}; "
+                    f"mapped_ws_volume={live_candle.volume}; "
+                    f"raw_ws_kbar={raw_ws!r}; raw_rest_row={raw_rest_row!r}; "
                     f"tolerance={tolerance}. REST observations: "
                     + " | ".join(observations)
                 )
