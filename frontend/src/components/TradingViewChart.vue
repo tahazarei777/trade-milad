@@ -13,13 +13,6 @@
         :style="selectionBoxStyle"
         aria-hidden="true"
     ></div>
-    <div
-        v-if="countdownEnabled && countdownText"
-        class="candle-countdown"
-        role="timer"
-        aria-live="off"
-        :aria-label="`زمان باقی‌مانده تا بسته‌شدن کندل: ${countdownText}`"
-    >{{ countdownText }}</div>
   </div>
 </template>
 
@@ -316,7 +309,8 @@ function updateLivePriceLine(): void {
     axisLabelVisible: true,
     axisLabelColor: labelColor,
     axisLabelTextColor: '#FFFFFF',
-    title: '',
+    // Show the candle countdown in the same right-axis label as the live price.
+    title: props.countdownEnabled ? countdownText.value : '',
   }
 
   if (!livePriceLine) livePriceLine = series.createPriceLine(options)
@@ -735,6 +729,7 @@ watch(
 )
 
 watch(() => props.livePrice, () => updateLivePriceLine(), {flush: 'sync'})
+watch(() => countdownText.value, () => updateLivePriceLine(), {flush: 'sync'})
 
 onMounted(() => {
   countdownNow.value = Date.now()
@@ -791,22 +786,6 @@ onBeforeUnmount(() => {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-}
-
-.candle-countdown {
-  position: absolute;
-  z-index: 5;
-  top: 30px;
-  right: 5px;
-  padding: 3px 6px;
-  border: 1px solid var(--tv-border-color);
-  border-radius: 3px;
-  background: var(--tv-surface);
-  color: var(--tv-text-primary);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.4;
-  pointer-events: none;
 }
 
 .region-selection {
