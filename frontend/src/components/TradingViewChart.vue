@@ -74,7 +74,7 @@ const countdownNow = ref(Date.now())
 let countdownTimer: number | undefined
 
 function candleCloseTimeMs(candle: Candle): number | null {
-  const match = /^(\d+)([mhdwMDW])$/.exec(props.timeframe)
+  const match = /^(\d+)([mhdwMDWy])$/.exec(props.timeframe)
   if (!match) return null
 
   const amount = Number(match[1])
@@ -82,10 +82,14 @@ function candleCloseTimeMs(candle: Candle): number | null {
 
   const openTimeMs = candleTime(candle) * 1000
   const unit = match[2]
-  if (unit === 'M') {
-    const open = new Date(openTimeMs)
-    return Date.UTC(open.getUTCFullYear(), open.getUTCMonth() + amount, open.getUTCDate(),
-      open.getUTCHours(), open.getUTCMinutes(), open.getUTCSeconds())
+
+  // Backend calendar candles are aligned to Asia/Shanghai midnight.
+  const calendarOffsetMs = 8 * 60 * 60 * 1000
+  if (unit === 'M' || unit === 'y') {
+    const calendarOpen = new Date(openTimeMs + calendarOffsetMs)
+    const closeYear = calendarOpen.getUTCFullYear() + (unit === 'y' ? amount : 0)
+    const closeMonth = unit === 'M' ? calendarOpen.getUTCMonth() + amount : 0
+    return Date.UTC(closeYear, closeMonth, 1) - calendarOffsetMs
   }
 
   const secondsPerUnit: Record<string, number> = {
